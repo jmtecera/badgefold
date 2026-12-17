@@ -253,6 +253,14 @@ struct BadgeFold {
         return try authorize(folder ? pref.file.deletingLastPathComponent() : pref.file, folder, label)
     }
 
+    func start(_ command: Command) throws {
+        if CommandLine.arguments.count == 1 && Terminal.available {
+            try Terminal.run(self)
+        } else {
+            print(try run(command))
+        }
+    }
+
     @discardableResult
     func run(_ command: Command) throws -> String {
         // Serialize mutating commands, including their restore records. Re-reading
@@ -459,11 +467,7 @@ struct Main {
                     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                                          CFNotificationName(rawValue: name), nil, nil, true)
                 })
-            if CommandLine.arguments.count == 1 && Terminal.available {
-                try Terminal.run(tool)
-            } else {
-                print(try tool.run(command))
-            }
+            try tool.start(command)
         } catch {
             FileHandle.standardError.write(Data("badgefold: \(error.localizedDescription)\n".utf8))
             exit((error as? Problem)?.code ?? 1)
