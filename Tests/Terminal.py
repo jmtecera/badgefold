@@ -28,7 +28,7 @@ def wait_for(fd, marker):
     return bytes(data)
 
 
-def run(stop, color):
+def run(stop, color, *args):
     master, slave = pty.openpty()
     saved = termios.tcgetattr(slave)
     size(slave, 24, 72)
@@ -37,7 +37,7 @@ def run(stop, color):
         env.pop("NO_COLOR", None)
     else:
         env["NO_COLOR"] = "1"
-    proc = subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave, env=env)
+    proc = subprocess.Popen([binary, *args], stdin=slave, stdout=slave, stderr=slave, env=env)
     try:
         first = wait_for(master, b"Reload")
         assert b"\033[?1049h" in first and b"BadgeFold" in first
@@ -46,6 +46,10 @@ def run(stop, color):
         os.write(master, b"\033[B")
         wait_for(master, b"Reload")
         os.write(master, b"\033[A")
+        wait_for(master, b"Reload")
+        os.write(master, b"\r")
+        wait_for(master, b"Esc Back")
+        os.write(master, b"\033")
         wait_for(master, b"Reload")
         size(slave, 7, 25)
         wait_for(master, b"Resize")
@@ -66,9 +70,29 @@ def run(stop, color):
         os.close(slave)
 
 
-for action, colored in [(b"q", True), (b"\x03", False), (b"\x1b", True), (signal.SIGTERM, False)]:
-    run(action, colored)
-    print("PASS PTY navigation, resize and restore on", repr(action))
-result = subprocess.run([binary], capture_output=True, input=b"p\n", timeout=4, check=True)
-assert b"BadgeFold" in result.stdout and b"\x1b" not in result.stdout
+for action, colored, args in [
+    (b"q", True, []),
+    (b"\x03", False, []),
+    (b"\x1b", True, ["--tui"]),
+    (signal.SIGTERM, False, ["--tui"]),
+]:
+    run(action, colored, *args)
+    print("PASS PTY navigation, resize and restore on", repr(action), *args)
+
+
+def piped(*args, expected=0):
+    result = subprocess.run([binary, *args], capture_output=True, input=b"p\n", timeout=4)
+    assert result.returncode == expected, (args, result)
+    assert b"\x1b" not in result.stdout
+    return result.stdout
+
+
+status = piped("status")
+assert b"BadgeFold" in status and piped() == status
 print("PASS piped stdin stays read-only")
+assert piped("--gui").strip() == b"GUI selected"
+print("PASS explicit GUI launch without a terminal")
+piped("--tui", expected=64)
+piped("--gui", "--tui", expected=64)
+piped("--gui", "hide", expected=64)
+print("PASS invalid display modes rejected")

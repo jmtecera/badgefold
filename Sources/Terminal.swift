@@ -24,6 +24,8 @@ struct Screen {
                       color: getenv("NO_COLOR") == nil)
     }
 
+    var topMargin: Int { lines > 10 ? 1 : 0 }
+
     private func paint(_ text: String, _ code: String) -> String {
         color ? "\u{1b}[\(code)m\(text)\u{1b}[0m" : text
     }
@@ -33,13 +35,15 @@ struct Screen {
         let safe = text.components(separatedBy: .controlCharacters).joined(separator: " ")
         var result = ""
         var used = 0
+        var lastSize = 0
         for character in safe {
             let size = max(1, character.unicodeScalars.map { Int(wcwidth(wchar_t($0.value))) }.max() ?? 1)
             if used + size > width {
-                if used == width { result.removeLast(); used -= 1 }
+                if used == width { result.removeLast(); used -= lastSize }
                 return result + "…" + String(repeating: " ", count: max(0, width - used - 1))
             }
             used += size
+            lastSize = size
             result.append(character)
         }
         return result + String(repeating: " ", count: width - used)
@@ -62,7 +66,7 @@ struct Screen {
         if let step = menu.steps.first {
             output.append(paint("  " + step.title, "1"))
             output.append("  " + Screen.fit(step.detail, width: width - 2))
-            output.append("  " + paint("App access stays on.", dim))
+            output.append("  " + paint(Screen.fit(step.note, width: width - 2), dim))
             if step.needsAccess {
                 help = compact ? "p Open dialog  Esc Back" : "p Open permission dialog   Esc Back"
             } else {
@@ -70,32 +74,36 @@ struct Screen {
             }
         } else {
             let rows = menu.rows
-            let limit = min(10, lines - 6)
+            let limit = min(10, lines - topMargin - 4 - (menu.notice.isEmpty ? 0 : 1))
             let start = min(max(0, menu.cursor - limit + 1), max(0, rows.count - limit))
             let end = min(rows.count, start + limit)
             for i in start..<end {
                 let row = rows[i]
                 let selected = i == menu.cursor
-                let detail = row.detail.count + row.label.count + 6 > width && menu.page != .apps ? "" : row.detail
-                let left = (selected ? " › " : "   ") + Screen.fit(row.label, width: width - detail.count - 5)
+                let cramped = row.detail.count + row.label.count + 5 > width
+                let label = cramped ? (row.shortLabel ?? row.label) : row.label
+                let detail = cramped && row.shortLabel == nil && menu.page != .apps ? "" : row.detail
+                let left = (selected ? " › " : "   ") + Screen.fit(label, width: width - detail.count - 5)
                 let right = " " + detail + " "
                 output.append(selected ? paint(left + right, "1;38;5;117;48;5;24")
                                        : left + paint(right, dim))
             }
             switch menu.page {
             case .home: help = compact ? "↑↓ Move  ↵ Pick  q Quit" : "↑↓ Move   ↵ Select   r Reload   q Quit"
+            case .helper: help = compact ? "↑↓ Move  ↵ Pick  Esc Back" : "↑↓ Move   ↵ Select   Esc Back"
             case .apps:
                 help = compact ? "Space Mark  ↵ OK  Esc Back" : "Space Mark   ↵ Review   Esc Back"
                 if menu.readOnlyList { help = "↑↓ Move   Esc Back" }
                 if rows.count > limit && !compact { help += "   \(menu.cursor + 1)/\(rows.count)" }
-            case .undo: help = "↑↓ Move   ↵ Undo   Esc Back"
+            case .undo: help = compact ? "↑↓ Move  ↵ Undo  Esc Back" : "↑↓ Move   ↵ Undo   Esc Back"
             case .review: help = ""
             }
         }
         output.append(rule)
         if !menu.notice.isEmpty { output.append(paint(Screen.fit(menu.notice, width: width), orange)) }
         output.append(paint(Screen.fit(help, width: width), dim))
-        return output.map { "  " + $0 }.joined(separator: "\u{1b}[K\r\n")
+        let margin = String(repeating: "\u{1b}[K\r\n", count: topMargin)
+        return margin + output.map { "  " + $0 }.joined(separator: "\u{1b}[K\r\n")
     }
 }
 
@@ -172,7 +180,7 @@ enum Terminal {
             let screen = Screen.current()
             let frame = screen.render(menu)
             if frame != oldFrame {
-                write("\u{1b}[H\u{1b}[K\r\n" + frame + "\u{1b}[J")
+                write("\u{1b}[H" + frame + "\u{1b}[J")
                 oldFrame = frame
             }
             guard let key = key(), stopping == 0 else { continue }
