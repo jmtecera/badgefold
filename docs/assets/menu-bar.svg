@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="792" height="126" viewBox="0 0 792 126" role="img" aria-labelledby="title desc">
+  <title id="title">BadgeFold menu bar illustration</title>
+  <desc id="desc">Three views of the Mac menu bar. The default shows a blue badge with a count of six. Hiding the count leaves a small icon. The optional icon command hides that too.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.9" y2="0.4">
+      <stop stop-color="#10193f"/>
+      <stop offset=".65" stop-color="#2145b4"/>
+      <stop offset="1" stop-color="#469afa"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".25" y1="1" x2=".93" y2=".28">
+      <stop stop-color="#081946"/>
+      <stop offset=".61" stop-color="#102eaf"/>
+      <stop offset=".93" stop-color="#086bff"/>
+      <stop offset="1" stop-color="#3bbaff"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#0b102b" stop-opacity="0"/>
+      <stop offset="1" stop-color="#050d2c" stop-opacity=".76"/>
+    </linearGradient>
+    <clipPath id="screen"><rect width="256" height="126" rx="13"/></clipPath>
+    <g id="app">
+      <path fill="currentColor" d="M2 4.4 9 1.2q1-.4 2 0l7 3.2q1.6.8 0 1.7l-3.1 1.4-7.5-2.2.9 3.5L2 6.1q-1.6-.9 0-1.7Zm-.3 3.9 7 3 .5 2.3L2 10.5q-1.2-.6-.3-2.2Zm0 4 8 3.5.6 2.3L2 14.6q-1.2-.6-.3-2.3Z"/>
+      <path fill="currentColor" d="m9.7 7.5 9.6 3-3.6 1.6 3.5 3.5-1.5 1.5-3.5-3.5-1.5 3.6Z"/>
+    </g>
+    <g id="desktop" clip-path="url(#screen)">
+      <rect width="256" height="126" fill="url(#sky)"/>
+      <path fill="#092178" d="M0 85C112 107 134 31 189 29L256 40V126H0Z"/>
+      <path fill="url(#fold)" d="M0 70C73 147 138 34 260 68V130H0Z"/>
+      <path fill="#1030a1" d="M147 126Q211 62 258 77V126Z"/>
+      <path fill="url(#shade)" d="M0 45H256V126H0Z"/>
+      <rect width="256" height="40" fill="#070b17" fill-opacity=".94"/>
+      <path d="M0 40h256" stroke="#fff" opacity=".19"/>
+      <g fill="none" stroke="#fff" stroke-linejoin="round">
+        <rect x="87.5" y="14.5" width="22" height="11" rx="3" stroke-opacity=".7"/>
+        <rect x="90" y="17" width="15" height="6" fill="#fff" rx="1" stroke-width=".6"/>
+        <path d="M111.7 18.5v3" stroke-width="1.6" stroke-linecap="round" opacity=".72"/>
+        <path d="M127 16q8-7 16 0m-13 3q5-4.3 10 0m-7 3q2-1.9 4 0" stroke-width="2.3" stroke-linecap="round"/>
+        <circle cx="135" cy="24" r=".8" fill="#fff"/>
+        <g transform="translate(158 13)">
+          <rect width="16" height="6" rx="3" stroke-width="1.2"/>
+          <circle cx="3.5" cy="3" r="1.7" fill="#fff" stroke="none"/>
+          <rect y="8.5" width="16" height="6" rx="3" fill="#fff" stroke="none"/>
+          <circle cx="12.5" cy="11.5" r="2" stroke="none" fill="#0b1126"/>
+        </g>
+      </g>
+      <text x="239" y="25" text-anchor="end" font-family="-apple-system,Helvetica Neue,Arial,sans-serif" font-size="13.5" font-weight="500" fill="#fff">9:41 AM</text>
+    </g>
+  </defs>
+  <g fill="white" font-family="-apple-system,Helvetica Neue,Arial,sans-serif" font-size="18" font-weight="600">
+    <use xlink:href="#desktop"/>
+    <rect x="19" y="7" width="53" height="26" rx="13" fill="#010205" stroke="#164c82"/>
+    <use xlink:href="#app" x="26" y="10" color="#008aff"/>
+    <text x="54" y="25.5" font-size="15">6</text>
+    <text x="17" y="105">Default</text>
+    <g transform="translate(268 0)">
+      <use xlink:href="#desktop"/>
+      <use xlink:href="#app" x="52" y="10" color="white"/>
+      <text x="17" y="105">Count hidden</text>
+    </g>
+    <g transform="translate(536 0)">
+      <use xlink:href="#desktop"/>
+      <text x="17" y="105">Both hidden</text>
+    </g>
+  </g>
+</svg>
