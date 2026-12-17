@@ -3,7 +3,7 @@ import CoreFoundation
 import Darwin
 import Foundation
 
-let version = "0.6.0"
+let version = "0.6.1"
 let usage = """
 BadgeFold \(version)
 
@@ -380,11 +380,19 @@ struct BadgeFold {
             lines.append("Saved for undo: \(undo.added.count) apps   ·   Icon: \(undo.icon == nil ? "unmanaged" : "hide requested")")
             let mode = iconMode
             lines.append("Keep icon hidden: " + (mode == .needsAccess ? "needs access" : mode.rawValue))
+            if keeper?.store?.needsUpdate == true {
+                lines.append(HelperStore.updateInstructions)
+                return lines.joined(separator: "\n")
+            }
             if mode == .needsAccess { lines.append("Renew with badgefold icon keep --prompt") }
             if mode == .paused { lines.append("Check Login Items & Extensions, then retry badgefold icon keep.") }
             if mode == .failed { lines.append("Couldn’t apply the icon setting. Retry badgefold icon keep.") }
             return lines.joined(separator: "\n")
         case .iconKeep:
+            if keeper?.store?.needsUpdate == true {
+                if command.dry { return HelperStore.updateInstructions }
+                throw Problem(HelperStore.updateInstructions)
+            }
             if command.dry {
                 switch iconMode {
                 case .active:
@@ -550,13 +558,13 @@ struct BadgeFold {
         return try applyIcon(hide: hide, state: state, items: MenuItems(menu.read()))
     }
 
-    func applyIcon(hide: Bool, state: Undo, items initial: MenuItems, keeping: Bool = false) throws -> String {
+    func applyIcon(hide: Bool, state: Undo, items initial: MenuItems, keeping: IconCheck? = nil) throws -> String {
         var undo = state
         var items = initial
         if hide && undo.icon == nil {
             switch items.allowed {
             case false:
-                guard keeping else { return "Icon already hidden in settings." }
+                guard keeping == .reapply else { return "Icon already hidden in settings." }
                 undo.icon = .disabled
             case true: undo.icon = .allowed
             case nil: undo.icon = items.original == nil ? .missingKey : .missingEntry
@@ -579,8 +587,9 @@ struct BadgeFold {
         if hide {
             let prior = items.allowed
             do {
-                if items.allowed != true { try set(true) }
-                try set(false)
+                for value in (keeping ?? .reapply).visibilityChanges(from: prior) {
+                    try set(value)
+                }
             } catch {
                 if state.icon == nil, let persisted = try? MenuItems(menu.read()), persisted.allowed == prior {
                     try state.save(journal)

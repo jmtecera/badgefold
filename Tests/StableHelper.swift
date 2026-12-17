@@ -33,8 +33,8 @@ struct StableHelperTest {
               let job = try unpack(Data(contentsOf: agent)) as? Dict else { throw Problem("Missing helper metadata") }
         try expect("helper has its own identity and version",
                    metadata["CFBundleIdentifier"] as? String == identifier &&
-                   metadata["CFBundleShortVersionString"] as? String == "1.0.0" &&
-                   metadata["CFBundleVersion"] as? String == "1.0.0" &&
+                   metadata["CFBundleShortVersionString"] as? String == HelperStore.revision &&
+                   metadata["CFBundleVersion"] as? String == HelperStore.revision &&
                    metadata["CFBundleExecutable"] as? String == "BadgeFoldHelper")
         try expect("helper includes the Eclipse icon",
                    metadata["CFBundleIconFile"] as? String == "BadgeFold.icns" &&
@@ -63,7 +63,7 @@ struct StableHelperTest {
         let bytes = output.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
         let version = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        try expect("helper runs after removing the Cellar", task.terminationStatus == 0 && version == "1.0.0")
+        try expect("helper runs after removing the Cellar", task.terminationStatus == 0 && version == HelperStore.revision)
     }
 
     static func run() throws {
