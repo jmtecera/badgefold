@@ -4,6 +4,15 @@ import Foundation
 @main
 struct TerminalHarness {
     static func main() throws {
+        do {
+            try run()
+        } catch let problem as Problem {
+            FileHandle.standardError.write(Data((problem.message + "\n").utf8))
+            exit(problem.code)
+        }
+    }
+
+    static func run() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -13,8 +22,13 @@ struct TerminalHarness {
         try pack(["DisplayInUseState": data]).write(to: file)
         let pref = Preference(file: file, domain: file.deletingPathExtension().path, key: hiddenKey)
         let tool = BadgeFold(activity: pref, menu: pref, journal: folder.appendingPathComponent("restore.json"),
-                             authorize: { _, _, _ in fatalError("Tests must not open macOS dialogs") },
+                             authorize: { _, _ in fatalError("Tests must not open macOS dialogs") },
                              refresh: { fatalError("Tests must not refresh macOS preferences") }, hasAccess: { _ in false })
-        try tool.start(Command([]))
+        switch try Launch(Array(CommandLine.arguments.dropFirst())) {
+        case .terminal: try Terminal.run(tool)
+        case .command(let command): print(try tool.run(command))
+        case .window: print("GUI selected")
+        case .worker: fatalError("Tests must not start a login helper")
+        }
     }
 }

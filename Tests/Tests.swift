@@ -12,7 +12,33 @@ func rejected(_ description: String, _ operation: () throws -> Void) throws {
 
 @main
 struct Tests {
+    static func testLaunch() throws {
+        let build = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build")
+        let app = build.appendingPathComponent("BadgeFold.app").resolvingSymlinksInPath()
+        try check("the command symlink opens its containing app",
+                  Launch.application(for: build.appendingPathComponent("badgefold"))?.path == app.path)
+        try check("a standalone executable does not open its enclosing directory",
+                  Launch.application(for: build.appendingPathComponent("tests")) == nil)
+        guard case .window = try Launch([], fromFinder: true, interactive: false) else {
+            throw Problem("Finder didn't open the window")
+        }
+        print("PASS Finder opens the window")
+        let id = UUID()
+        guard case .worker(let workerID) = try Launch(["icon", "watch", id.uuidString], fromFinder: true, interactive: false) else {
+            throw Problem("Login item tried to open a user interface")
+        }
+        try check("the login item selects the correct worker", workerID == id)
+        try rejected("malformed worker arguments are rejected") {
+            _ = try Launch(["icon", "watch", "invalid"], fromFinder: true)
+        }
+        guard case .command(let command) = try Launch(["status"], interactive: true) else {
+            throw Problem("Status opened a user interface")
+        }
+        try check("explicit status stays in the shell", command.action == .status)
+    }
+
     static func main() throws {
+        try testLaunch()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("test-badgefold-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -30,14 +56,19 @@ struct Tests {
         let original: Dict = ["DisplayInUseState": activity, "unrelated": 15]
         let live = try pref("blue", key: hiddenKey, fields: original)
         let other: [Any] = [["bundle": ["_0": "org.example"]], ["isAllowed": true, "newSetting": 42] as Dict]
-        let menu = try pref("icon", key: trackedKey, fields: [trackedKey: try pack(other), "unrelated": "yes"])
+        let otherData = try pack(other)
+        let menu = try pref("icon", key: trackedKey, fields: [trackedKey: otherData, "unrelated": "yes"])
         let journal = root.appendingPathComponent("restore.json")
+        var requests: [URL] = []
         var grants: [URL] = []
         var refreshed = 0
         var cancel = false
-        let tool = BadgeFold(activity: live, menu: menu, journal: journal, authorize: { target, folder, _ in
+        let tool = BadgeFold(activity: live, menu: menu, journal: journal, authorize: { target, _ in
+            requests.append(target)
+            guard [live.file.path, menu.file.path].contains(target.path) else {
+                throw Problem("Bad picker target")
+            }
             if cancel { throw Problem("Cancelled") }
-            guard target.path == (folder ? root : live.file).path else { throw Problem("Bad picker target") }
             grants.append(target)
             return target
         }, refresh: { refreshed += 1 }, hasAccess: { _ in false })
@@ -50,30 +81,57 @@ struct Tests {
         }
         var ui = try Menu(tool)
         let plain = Screen(columns: 70, lines: 24, color: false)
+        let compact = Screen(columns: 30, lines: 9, color: false)
         let home = plain.render(ui)
         try check("home hides IDs and app names", home.contains("BadgeFold") && !home.contains("org.sample") && !home.contains("One"))
         try check("small terminal offers a safe escape", Screen(columns: 20, lines: 6, color: false).render(ui).contains("Resize"))
         try check("no color option", !home.contains("\u{1b}[38;5"))
-        try check("control characters in labels are inert", !Screen.fit("abc\u{1b}]foo",width: 10).contains("\u{1b}"))
+        try check("control characters in labels are inert", !Screen.fit("abc\u{1b}]foo", width: 10).contains("\u{1b}"))
         try press([.up], &ui)
         try check("selection wraps", ui.cursor == ui.rows.count - 1)
         try press([.down, .enter, .enter], &ui)
-        try check("Return cannot open a permission dialog", ui.page == .review && grants.isEmpty && refreshed == 0)
+        try check("Return cannot open a permission dialog", ui.page == .review && requests.isEmpty && refreshed == 0)
         try check("review identifies the explicit permission key", plain.render(ui).contains("p Open permission dialog"))
         try press([.back, .prompt], &ui)
-        try check("cancel and stray P leave settings alone", ui.page == .home && grants.isEmpty)
+        try check("cancel and stray P leave settings alone", ui.page == .home && requests.isEmpty)
+        try press([.down, .down, .enter, .space, .enter], &ui)
+        try check("review just the marked app", ui.steps.first?.args == ["hide", "org.sample.one"])
+        try press([.back, .up, .enter, .enter], &ui)
+        try check("keep review names a single file on compact terminals",
+                  ui.steps.first?.args == ["icon", "keep"] && compact.render(ui).contains("One Control Center file") && requests.isEmpty)
+        try press([.back], &ui)
         try check("quit leaves the TUI", try !ui.handle(.quit))
+        let status = try tool.run(Command(["status"]))
+        try check("CLI lists unique apps and IDs", status.contains("2 apps") &&
+                  status.contains("One  [org.sample.one]") && status.contains("Two  [/bin/two]"))
+        try check("status is plain text", !status.contains("\u{1b}"))
+        let control = [["client": ["identityKey": "bundle:test", "displayName": "A\u{1b}B"]]]
+        let names = try Activity(["DisplayInUseState": try pack(["version": 1, "clients": control] as Dict)])
+        try check("control characters are inert in app names", names.apps["test"] == "A B")
+        try check("login helper is opt-in", tool.iconMode == .off && !tool.hasSavedIconAccess &&
+                  status.contains("Keep icon hidden: off"))
+        try check("preview reports blocked access without a dialog",
+                  try tool.run(Command(["icon", "keep", "--dry-run"])).contains("approval needed"))
+        try tool.run(Command(["icon", "stop", "--dry-run"]))
+        try rejected("stop never accepts a picker request") { _ = try Command(["icon", "stop", "--prompt"]) }
+        try rejected("keep needs explicit approval without access") { try tool.run(Command(["icon", "keep"])) }
+        try check("no icon or count writes during status, previews or denied keep",
+                  try MenuItems(menu.read()).original == otherData &&
+                  (live.read() as NSDictionary).isEqual(to: original) &&
+                  !FileManager.default.fileExists(atPath: journal.path) && grants.isEmpty && refreshed == 0)
         try rejected("default CLI refuses protected changes") { try tool.run(Command(["hide"])) }
         try rejected("CLI icon command never prompts by default") { try tool.run(Command(["icon", "hide"])) }
         try rejected("invalid prompt combination") { _ = try Command(["--dry-run","--prompt","hide"]) }
-        try check("CLI didn't show a dialog", grants.isEmpty)
-        try press([.down, .down, .enter, .space, .enter], &ui)
-        try check("review just the marked app", ui.steps.first?.args == ["hide","org.sample.one"])
-        try press([.back], &ui)
+        try rejected("status never accepts a picker request") { _ = try Command(["status", "--prompt"]) }
+        try check("CLI didn't request a dialog", requests.isEmpty)
+        let preview = try tool.run(Command(["hide", "org.sample.one", "--dry-run"]))
+        try check("preview only the requested app", preview.contains("One") && !preview.contains("Two"))
         try run("hide", "--dry-run")
         try run("icon", "hide", "--dry-run")
         try run("restore")
         try run("icon", "restore")
+        try rejected("show requires explicit IDs") { _ = try Command(["show"]) }
+        try rejected("show cannot unmute unknown clients") { try tool.run(Command(["show", "unknown"])) }
         try rejected("invalid flag") { try run("hide", "--unknown") }
         try rejected("unknown app rejected before writing") { try run("hide", "org.invalid") }
         cancel = true
@@ -82,7 +140,7 @@ struct Tests {
         try check("dry run and cancellation leave no trace", grants.isEmpty && !FileManager.default.fileExists(atPath: journal.path))
         try run("hide", "org.sample.one")
         try check("hide selected app", try Activity(live.read()).hidden == ["org.sample.one"])
-        try press([.reload, .enter, .prompt], &ui)
+        try run("hide")
         try run("hide", "--dry-run")
         try check("no refresh in preview", refreshed == 2)
         try run("hide")
@@ -91,19 +149,44 @@ struct Tests {
         try run("restore")
         try check("restore removes originally absent key", try (live.read() as NSDictionary).isEqual(to: original) && refreshed == 4)
         try live.write(from: nil, to: ["prior"] as NSArray)
+        try run("hide")
+        try check("count approval grants only the activity file", grants.last == live.file)
+        let countGrants = grants.count
+        try rejected("count approval cannot authorize the small icon") { try tool.run(Command(["icon", "hide"])) }
+        try check("icon remains unchanged without approval", try MenuItems(menu.read()).original == otherData && grants.count == countGrants)
+        try run("icon", "hide")
+        try check("one-time hide only grants the icon file", try MenuItems(menu.read()).allowed == false &&
+                  grants.last == menu.file)
+        let afterSingleHide = try tool.run(Command(["status"]))
+        try check("one-time changes do not opt into a login helper", tool.iconMode == .off && afterSingleHide.contains("hide requested"))
+        let beforePreview = try Data(contentsOf: journal)
+        let grantCount = grants.count
+        try tool.run(Command(["icon", "keep", "--dry-run"]))
+        try tool.run(Command(["icon", "stop", "--dry-run"]))
+        try check("helper previews preserve an existing undo record",
+                  try Data(contentsOf: journal) == beforePreview && grants.count == grantCount &&
+                  MenuItems(menu.read()).allowed == false)
+        try run("restore")
+        try run("icon", "restore")
+        try check("one-time restore only grants the icon file", grants.last == menu.file)
+        try check("restore both settings from the CLI", try MenuItems(menu.read()).allowed == nil && Activity(live.read()).hidden == ["prior"])
         try press([.reload, .down, .enter, .prompt], &ui)
-        try check("separate consent for the second setting", ui.steps.count == 1 && ui.steps.first?.args == ["icon","hide"] && grants.last == live.file)
+        try check("separate consent for the second setting",
+                  ui.steps.count == 1 && ui.steps.first?.args == ["icon", "hide"] && grants.last == live.file)
+        let beforeIcon = requests.count
         try press([.enter], &ui)
-        try check("Enter still cannot open the second panel", grants.last == live.file)
+        try check("Return still cannot open the second panel", requests.count == beforeIcon)
         try press([.prompt], &ui)
-        try check("hide both from the menu", try MenuItems(menu.read()).allowed == false && grants.last?.path == root.path)
+        try check("hide both from the menu", try MenuItems(menu.read()).allowed == false &&
+                  grants.last == menu.file && ui.readOnlyList)
         try press([.up, .enter, .up, .enter, .prompt, .prompt], &ui)
-        try check("restore both from the menu", try MenuItems(menu.read()).allowed == nil && Activity(live.read()).hidden == ["prior"])
+        try check("restore both from the menu", try MenuItems(menu.read()).allowed == nil &&
+                  Activity(live.read()).hidden == ["prior"] && !FileManager.default.fileExists(atPath: journal.path))
         try run("hide")
         let previous = try Activity(live.read()).hidden
         try live.write(from: previous as NSArray, to: (previous + ["later"]) as NSArray)
         try run("icon", "hide")
-        try check("small icon only, separate grant", try MenuItems(menu.read()).allowed == false && grants.last?.path == root.path)
+        try check("small icon only, separate grant", try MenuItems(menu.read()).allowed == false && grants.last == menu.file)
         try run("restore")
         try check("preserve existing and subsequent opt-outs", try Activity(live.read()).hidden == ["prior", "later"])
         try check("blue restore leaves icon undo intact", try Undo.load(journal).icon == .missingEntry)
@@ -141,9 +224,112 @@ struct Tests {
         try press([.enter, .prompt], &direct)
         try check("explicit review even with prior access", direct.page == .review && grants.count == previousGrants)
         try press([.enter], &direct)
-        try check("prior access skips permission windows", direct.page == .home && grants.count == previousGrants && direct.readOnlyList)
+        try check("Return applies an approved change without a dialog",
+                  direct.page == .home && grants.count == previousGrants && direct.readOnlyList)
+        try trusted.run(Command(["restore"]))
+        try trusted.run(Command(["hide", "--dry-run"]))
+        try check("preview with prior access makes no changes", try Activity(live.read()).hidden == ["prior", "later"] && grants.count == previousGrants)
+        try trusted.run(Command(["hide"]))
+        try check("prior access skips permission windows", try Activity(live.read()).pending([]).isEmpty && grants.count == previousGrants)
         try trusted.run(Command(["restore"]))
         try check("undo does not require a dialog when authorized", grants.count == previousGrants && (try Activity(live.read()).hidden) == ["prior","later"])
         try check("external icon opt-out remains unmanaged", try MenuItems(menu.read()).allowed == false && Undo.load(journal).icon == nil)
+        let sessionFile = root.appendingPathComponent("keep.json")
+        var starts = 0
+        var stops = 0
+        let keeper = IconKeeper(file: sessionFile, install: { _ in starts += 1 }, uninstall: { stops += 1 })
+        var client = trusted
+        client.keeper = keeper
+        var blocked = tool
+        blocked.keeper = keeper
+        let legacy = Data(#"{"added":[],"removeEmptyList":false,"icon":"missingEntry"}"#.utf8)
+        try legacy.write(to: journal)
+        try check("preview distinguishes terminal access from the login helper",
+                  try client.run(Command(["icon", "keep", "--dry-run"])).contains("terminal has access"))
+        try check("legacy undo does not turn on login", try Undo.load(journal).icon == .missingEntry && client.iconMode == .off)
+        try rejected("no automatic file window") { try blocked.run(Command(["icon", "keep"])) }
+        try check("denial never installs a helper", starts == 0 && !FileManager.default.fileExists(atPath: sessionFile.path))
+        cancel = true
+        try rejected("cancelled login helper approval") { try blocked.run(Command(["icon", "keep", "--prompt"])) }
+        cancel = false
+        try check("persistent mode requests only the icon file", requests.last == menu.file &&
+                  requests.allSatisfy { $0 == menu.file || $0 == live.file })
+        try check("cancelled file approval leaves helper off", starts == 0 && blocked.iconMode == .off)
+        try check("a folder cannot be saved as the icon file", (try? IconFileAccess.create(for: root)) == nil)
+        let alias = root.appendingPathComponent("alias.plist")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: menu.file)
+        try check("a symlink cannot be saved as the icon file", (try? IconFileAccess.create(for: alias)) == nil)
+        let wrongFile = BadgeFold(activity: live, menu: menu, journal: journal,
+                                  authorize: { _, _ in live.file }, refresh: {},
+                                  hasAccess: { _ in false }, keeper: keeper)
+        try rejected("wrong picker result rejected before enrollment") {
+            try wrongFile.run(Command(["icon", "keep", "--prompt"]))
+        }
+        try check("wrong file leaves login and undo untouched", try starts == 0 && blocked.iconMode == .off &&
+                  Data(contentsOf: journal) == legacy)
+        try keeper.start(bookmark: nil)
+        let firstID = try IconSession.load(sessionFile)!.id
+        let previousMTime = try FileManager.default.attributesOfItem(atPath: menu.file.path)[.modificationDate] as! Date
+        try check("matching preference is left alone", try client.reconcileIcon(session: firstID, refreshView: false) == .active)
+        try check("ordinary check performs no menu write", try FileManager.default.attributesOfItem(atPath: menu.file.path)[.modificationDate] as? Date == previousMTime)
+        try client.run(Command(["icon", "keep"]))
+        try check("repeat enable leaves the active job alone", starts == 1 && stops == 0)
+        try check("unlock reapplies even when the preference is already false",
+                  try client.reconcileIcon(session: firstID, refreshView: true) == .active &&
+                  (FileManager.default.attributesOfItem(atPath: menu.file.path)[.modificationDate] as! Date) != previousMTime &&
+                  MenuItems(menu.read()).allowed == false)
+        try check("existing icon undo survives wake", try Data(contentsOf: journal) == legacy)
+        try check("no background prompts on permission loss", try blocked.reconcileIcon(session: firstID, refreshView: false) == .needsAccess)
+        try check("preview reports expired helper access",
+                  try blocked.run(Command(["icon", "keep", "--dry-run"])).contains("needs renewed"))
+        try check("status reports lost access", try blocked.run(Command(["status"])).contains("needs access"))
+        try check("CLI suggests how to renew permission", try blocked.run(Command(["status"])).contains("icon keep --prompt"))
+        var helper = try Menu(blocked)
+        try check("compact menu shows expired access", compact.render(helper).contains("Needs access"))
+        try press([.down, .down, .down, .enter], &helper)
+        try check("TUI offers renewal, restore and stop", helper.page == .helper &&
+                  helper.rows.map(\.label) == ["Renew access", "Stop & restore icon", "Stop only"])
+        try press([.enter, .enter], &helper)
+        try check("Return cannot renew access automatically", helper.steps.first?.needsAccess == true &&
+                  helper.steps.first?.args == ["icon", "keep"] && blocked.iconMode == .needsAccess)
+        try press([.back, .down, .down, .down, .enter, .up, .enter], &helper)
+        try check("stopping from the TUI needs no file access",
+                  helper.steps.first?.args == ["icon", "stop"] && helper.steps.first?.needsAccess == false)
+        try press([.back], &helper)
+        let beforeRenew = requests.count
+        cancel = true
+        try rejected("cancelled renewal") { try blocked.run(Command(["icon", "keep", "--prompt"])) }
+        cancel = false
+        try check("renewal requests just the original icon file", requests.count == beforeRenew + 1 &&
+                  requests.last == menu.file)
+        try check("cancelling renewal preserves the session and undo", try blocked.iconMode == .needsAccess &&
+                  IconSession.load(sessionFile)?.id == firstID && Data(contentsOf: journal) == legacy)
+        try rejected("restore requires access to change the icon") { try blocked.run(Command(["icon", "restore"])) }
+        try check("denied restore still disables helper and keeps undo", try client.iconMode == .off && stops == 1 &&
+                  Data(contentsOf: journal) == legacy)
+        try keeper.start(bookmark: nil)
+        let secondID = try IconSession.load(sessionFile)!.id
+        try check("previous generation can't update the icon", try client.reconcileIcon(session: firstID, refreshView: true) == .off)
+        let savedMenu = try Data(contentsOf: menu.file)
+        try FileManager.default.removeItem(at: menu.file)
+        try check("temporary missing plist is recoverable", try client.reconcileIcon(session: secondID, refreshView: false) == .failed)
+        try savedMenu.write(to: menu.file)
+        try check("a replaced plist is rechecked", try client.reconcileIcon(session: secondID, refreshView: false) == .active)
+        try client.run(Command(["icon", "stop"]))
+        try check("stop only keeps the last preference and undo", try client.iconMode == .off && stops == 2 &&
+                  MenuItems(menu.read()).allowed == false && Data(contentsOf: journal) == legacy)
+        try rejected("foreign icon metadata stays intact on restore") { try client.run(Command(["icon","restore"])) }
+        try check("preflight skips partial restore", try MenuItems(menu.read()).allowed == false && Data(contentsOf: journal) == legacy)
+        let failing = IconKeeper(file: sessionFile, install: { _ in throw Problem("Test failure") }, uninstall: {})
+        try rejected("failed registration is reported") { try failing.start(bookmark: nil) }
+        try check("no stale opt-in after failed registration", failing.mode == .off)
+        let originalGrant = Data([1,2,3])
+        try IconSession(id: UUID(), bookmark: originalGrant, mode: .needsAccess).save(to: sessionFile)
+        try rejected("failed renewal") { try failing.start(bookmark: nil) }
+        try check("old bookmark preserved but paused", try IconSession.load(sessionFile)?.bookmark == originalGrant && failing.mode == .paused)
+        try failing.stop()
+        try check("stop forgets the bookmark", !FileManager.default.fileExists(atPath: sessionFile.path))
+        try check("no picker ever requested a directory", requests.allSatisfy { $0 == menu.file || $0 == live.file })
+
     }
 }

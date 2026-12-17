@@ -4,21 +4,37 @@ enum Key: Equatable {
     case up, down, enter, space, back, quit, reload, prompt, other
 }
 
+private extension IconMode {
+    var menuLabel: String {
+        switch self {
+        case .off: return "Off"
+        case .starting: return "Starting"
+        case .active: return "Active"
+        case .needsAccess: return "Needs access"
+        case .failed: return "Failed"
+        case .paused: return "Paused"
+        }
+    }
+}
+
 struct Menu {
     struct Row {
         let label: String
         let detail: String
-        init(_ label: String, _ detail: String = "") {
+        let shortLabel: String?
+        init(_ label: String, _ detail: String = "", shortLabel: String? = nil) {
             self.label = label
             self.detail = detail
+            self.shortLabel = shortLabel
         }
     }
 
-    enum Page { case home, apps, undo, review }
+    enum Page { case home, apps, helper, undo, review }
     struct Step {
         let args: [String]
         let title: String
         let detail: String
+        let note: String
         let needsAccess: Bool
     }
 
@@ -28,27 +44,45 @@ struct Menu {
     private(set) var selected: Set<String> = []
     private(set) var notice = ""
     private(set) var steps: [Step] = []
-    private var activity: Activity
-    private var record: Undo
+    private let activity: Activity
+    private let record: Undo
+    private let ids: [String]
+    private let unmuted: [String]
+    private let iconMode: IconMode
     private var completed = ""
 
     init(_ tool: BadgeFold) throws {
         self.tool = tool
-        activity = try Activity(tool.activity.read())
+        let current = try Activity(tool.activity.read())
+        activity = current
         record = try Undo.load(tool.journal)
-    }
-
-    private var ids: [String] {
-        activity.apps.keys.sorted {
-            let a = activity.apps[$0]!, b = activity.apps[$1]!
+        // Read and sort once per reload, not on every terminal repaint.
+        iconMode = tool.iconMode
+        ids = current.apps.keys.sorted {
+            let a = current.apps[$0]!, b = current.apps[$1]!
             return a == b ? $0 < $1 : a.localizedStandardCompare(b) == .orderedAscending
         }
+        let muted = Set(current.hidden)
+        unmuted = ids.filter { !muted.contains($0) }
     }
-    private var unmuted: [String] { ids.filter { !activity.hidden.contains($0) } }
+
     private var undoActions: [[String]] {
         var actions: [[String]] = []
         if !record.added.isEmpty { actions.append(["restore"]) }
         if record.icon != nil { actions.append(["icon", "restore"]) }
+        return actions
+    }
+
+    private var helperActions: [(label: String, command: String)] {
+        var actions: [(String, String)] = []
+        switch iconMode {
+        case .needsAccess: actions.append(("Renew access", "keep"))
+        case .paused: actions.append(("Resume", "keep"))
+        case .failed: actions.append(("Retry", "keep"))
+        default: break
+        }
+        if record.icon != nil { actions.append(("Stop & restore icon", "restore")) }
+        actions.append((record.icon == nil ? "Stop helper" : "Stop only", "stop"))
         return actions
     }
 
@@ -58,6 +92,7 @@ struct Menu {
         switch page {
         case .home: return Row("BadgeFold", ids.isEmpty ? "No apps" : "\(ids.count - unmuted.count)/\(ids.count) muted")
         case .apps: return Row("Apps", readOnlyList ? "All muted" : "\(selected.count) selected")
+        case .helper: return Row("Helper", iconMode.menuLabel)
         case .undo: return Row("Undo", "Saved changes")
         case .review: return Row("BadgeFold", completed.isEmpty ? "Review" : "Step 2 of 2")
         }
@@ -71,6 +106,7 @@ struct Menu {
                 ? Row("Hide small icon", record.icon == nil ? "All apps" : "Requested")
                 : Row("Hide both", "Count + icon")
             var list = [count, both, Row(unmuted.isEmpty ? "View apps" : "Choose apps", "›")]
+            list.append(Row("Keep icon hidden", iconMode.menuLabel, shortLabel: "Keep icon"))
             if !undoActions.isEmpty { list.append(Row("Undo", "›")) }
             return list
         case .apps:
@@ -79,8 +115,10 @@ struct Menu {
                 if activity.hidden.contains(id) { return Row("    " + name, "Muted") }
                 return Row((selected.contains(id) ? "[•] " : "[ ] ") + name)
             }
+        case .helper: return helperActions.map { Row($0.label) }
         case .undo:
-            var list = undoActions.map { $0.first == "icon" ? Row("Restore small icon") : Row("Restore count", "\(record.added.count) apps") }
+            let iconLabel = iconMode == .off ? "Restore small icon" : "Stop & restore icon"
+            var list = undoActions.map { $0.first == "icon" ? Row(iconLabel) : Row("Restore count", "\(record.added.count) apps") }
             if list.count > 1 { list.append(Row("Restore both")) }
             return list
         case .review: return []
@@ -94,12 +132,29 @@ struct Menu {
 
     private func step(_ args: [String]) -> Step {
         let icon = args.first == "icon"
-        let hide = args[icon ? 1 : 0] == "hide"
+        let action = args[icon ? 1 : 0]
+        if action == "stop" {
+            return Step(args: args, title: "Stop icon helper?", detail: "Disables login helper.",
+                        note: "Keeps icon setting.", needsAccess: false)
+        }
         let target = icon ? tool.menu.file : tool.activity.file
+        let saved = icon && tool.hasSavedIconAccess
+        let needsAccess = (action == "keep" && iconMode == .needsAccess) || (!saved && !tool.hasAccess(target))
+        if action == "keep" {
+            let access = needsAccess ? "One Control Center file" : (saved ? "Saved file approval" : "Uses existing access")
+            return Step(args: args, title: "Keep hidden at login?", detail: access,
+                        note: saved || needsAccess ? "Access until stopped." : "No new approval.",
+                        needsAccess: needsAccess)
+        }
+        if icon && action == "restore" && iconMode != .off {
+            return Step(args: args, title: "Stop & restore icon?", detail: "Disables login helper.",
+                        note: "Restores icon setting.", needsAccess: needsAccess)
+        }
+        let hide = action == "hide"
         let title = (hide ? "Hide " : "Restore ") + (icon ? "small icon?" : "blue count?")
         let names = hide ? Array(args.dropFirst()) : record.added
         let detail = icon ? "Affects all apps" : names.map { activity.apps[$0] ?? $0 }.joined(separator: ", ")
-        return Step(args: args, title: title, detail: detail, needsAccess: !tool.hasAccess(target))
+        return Step(args: args, title: title, detail: detail, note: "App access stays on.", needsAccess: needsAccess)
     }
 
     private mutating func review(_ actions: [[String]]) {
@@ -162,11 +217,15 @@ struct Menu {
                 case 2:
                     if ids.isEmpty { notice = "No apps listed." }
                     else { page = .apps; cursor = 0 }
+                case 3:
+                    if iconMode == .off { review([["icon", "keep"]]) }
+                    else { page = .helper; cursor = 0 }
                 default: page = .undo; cursor = 0
                 }
             case .apps:
                 if !selected.isEmpty { review([["hide"] + selected.sorted()]) }
                 else { notice = unmuted.isEmpty ? "All apps are muted." : "Select apps with Space." }
+            case .helper: review([["icon", helperActions[cursor].command]])
             case .undo:
                 let actions = undoActions
                 review(cursor < actions.count ? [actions[cursor]] : actions)

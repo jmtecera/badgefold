@@ -2,14 +2,14 @@
 SWIFTC = xcrun swiftc -target arm64-apple-macosx27.0 -swift-version 5 -parse-as-library
 SOURCES = $(wildcard Sources/*.swift)
 PREFIX ?= $(HOME)/.local
-BIN = $(PREFIX)/bin/badgefold
 
-.PHONY: all test test-picker test-terminal install uninstall archive bundle release
+.PHONY: all test test-picker test-terminal test-ui install uninstall archive bundle release
 all: .build/badgefold
 
-.build/badgefold: $(SOURCES) Makefile
+.build/badgefold: $(SOURCES) Sources/Info.plist docs/assets/badgefold.png scripts/package-app.sh Makefile
 	mkdir -p .build
-	$(SWIFTC) -O $(SOURCES) -o $@
+	$(SWIFTC) -O $(SOURCES) -o .build/badgefold-bin
+	sh scripts/package-app.sh build
 
 test: .build/badgefold
 	$(SWIFTC) -D TESTING $(SOURCES) Tests/Tests.swift -o .build/tests
@@ -22,20 +22,18 @@ test-picker:
 	.build/picker
 
 install: .build/badgefold
-	@mkdir -p "$(PREFIX)/bin"
-	@test ! -L "$(BIN)" || { echo "Existing symlink at $(BIN). Use its package manager to update."; exit 1; }
-	install -m 755 .build/badgefold "$(BIN)"
-	@echo "Installed $(BIN)"
-	@if [ "$$(command -v badgefold)" != "$(BIN)" ]; then echo 'To use this copy in your shell, run export PATH="$(PREFIX)/bin:$$PATH"'; fi
+	sh scripts/package-app.sh install "$(PREFIX)"
 
 uninstall:
-	@test ! -L "$(BIN)" || { echo "Refusing to remove a symlink. Use its package manager to remove it."; exit 1; }
-	rm -f "$(BIN)"
+	sh scripts/package-app.sh uninstall "$(PREFIX)"
 
 test-terminal:
 	mkdir -p .build
 	$(SWIFTC) -D TESTING $(SOURCES) Tests/TerminalHarness.swift -o .build/terminal-test
 	python3 Tests/Terminal.py .build/terminal-test
+
+test-ui: .build/badgefold
+	.build/BadgeFold.app/Contents/MacOS/badgefold --test-ui
 
 release: test test-terminal
 	bash scripts/release.sh
@@ -45,3 +43,11 @@ archive: test
 
 bundle:
 	sh scripts/bundle.sh
+
+.PHONY: test-helper
+test-helper:
+	mkdir -p .build
+	@set -eu; dir=$$(mktemp -d "$$PWD/.build/badgefold-test-XXXXXXXX"); \
+	trap 'rm -rf "$$dir"' EXIT; \
+	$(SWIFTC) -D TESTING $(SOURCES) Tests/IconHelper.swift -o "$$dir/test-helper"; \
+	"$$dir/test-helper"

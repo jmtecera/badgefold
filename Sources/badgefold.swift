@@ -3,22 +3,28 @@ import CoreFoundation
 import Darwin
 import Foundation
 
-let version = "0.3.0"
+let version = "0.5.2"
 let usage = """
 BadgeFold \(version)
 
-  badgefold                      Open the terminal menu
+  badgefold                      Open the terminal menu (status when piped)
+  badgefold --tui                Require an interactive terminal
+  badgefold --gui                Open the BadgeFold window
   badgefold status               List apps and settings
   badgefold hide [APP_ID ...]    Mute the blue count
   badgefold restore              Undo count changes
-  badgefold icon hide            Hide the small icon
-  badgefold icon restore         Undo the icon change
+  badgefold show APP_ID ...      Enable the count for the specified apps
+  badgefold icon hide            Hide the small icon once
+  badgefold icon keep            Keep hidden across unlocks and logins
+  badgefold icon stop            Stop the login helper and forget access
+  badgefold icon restore         Stop and restore the original icon setting
 
   --dry-run   Preview a change
   --prompt    Allow a macOS file dialog if access is needed
   --version   Print the version
 
-App permissions stay the same. New apps can bring back the count.
+Keep mode remembers approved Control Center file access.
+Hiding indicators leaves app permissions unchanged.
 """
 
 struct Problem: LocalizedError {
@@ -49,6 +55,9 @@ struct Preference {
     let key: String
 
     func read() throws -> Dict {
+        if key == trackedKey && (!IconFileAccess.isRegularFile(file) || access(file.path, R_OK) != 0) {
+            throw Problem("Control Center file access is unavailable.", code: 77)
+        }
         guard let fields = try unpack(Data(contentsOf: file)) as? Dict else {
             throw Problem("Unexpected format in \(file.lastPathComponent).")
         }
@@ -183,7 +192,7 @@ struct MenuItems {
 struct Undo: Codable {
     var added: [String] = []
     var removeEmptyList = false
-    enum Icon: String, Codable { case allowed, missingEntry, missingKey }
+    enum Icon: String, Codable { case allowed, missingEntry, missingKey, disabled }
     var icon: Icon?
 
     static func load(_ url: URL) throws -> Undo {
@@ -204,7 +213,7 @@ struct Undo: Codable {
 }
 
 struct Command {
-    enum Action { case status, hide, restore, iconHide, iconRestore, version, help }
+    enum Action { case status, hide, show, restore, iconHide, iconRestore, iconKeep, iconStop, version, help }
     let action: Action
     let dry: Bool
     let prompt: Bool
@@ -221,15 +230,54 @@ struct Command {
         case ["restore"]: action = .restore
         case ["icon", "hide"]: action = .iconHide
         case ["icon", "restore"]: action = .iconRestore
+        case ["icon", "keep"]: action = .iconKeep
+        case ["icon", "stop"]: action = .iconStop
         default:
-            guard args.first == "hide", !args.dropFirst().contains(where: { $0.hasPrefix("-") }) else {
+            guard args.first == "hide" || (args.first == "show" && args.count > 1),
+                  !args.dropFirst().contains(where: { $0.hasPrefix("-") }) else {
                 throw Problem("Unknown command or option. Run badgefold --help.", code: 64)
             }
-            action = .hide
+            action = args.first == "show" ? .show : .hide
             ids = Array(args.dropFirst())
         }
-        if (dry || prompt) && ([.status, .version, .help].contains(action) || (dry && prompt)) {
+        if (dry || prompt) && ([.status, .version, .help].contains(action) || (dry && prompt) || (prompt && action == .iconStop)) {
             throw Problem("Use --dry-run or --prompt with a change command.", code: 64)
+        }
+    }
+}
+
+// Choose the interface before touching preferences or starting AppKit.
+enum Launch {
+    case terminal, window, command(Command), worker(UUID)
+
+    // Homebrew and make install both expose the executable through a symlink.
+    // In that case Bundle.main points at bin, not the containing application.
+    static func application(for executable: URL) -> URL? {
+        let binary = executable.resolvingSymlinksInPath()
+        let app = binary.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        guard app.pathExtension == "app", Bundle(url: app)?.executableURL?.path == binary.path else { return nil }
+        return app
+    }
+
+    init(_ args: [String], fromFinder: Bool = false, interactive: Bool = Terminal.available) throws {
+        switch args {
+        case ["--gui"]:
+            self = .window
+        case ["--tui"]:
+            guard interactive else {
+                throw Problem("Use --tui in an interactive terminal or run badgefold status.", code: 64)
+            }
+            self = .terminal
+        case [] where fromFinder:
+            self = .window
+        case [] where interactive:
+            self = .terminal
+        default:
+            if args.count == 3, args.prefix(2) == ["icon", "watch"], let id = UUID(uuidString: args[2]) {
+                self = .worker(id)
+            } else {
+                self = .command(try Command(args))
+            }
         }
     }
 }
@@ -238,9 +286,11 @@ struct BadgeFold {
     let activity: Preference
     let menu: Preference
     let journal: URL
-    let authorize: (URL, Bool, String) throws -> URL?
+    let authorize: (URL, String) throws -> URL?
     let refresh: () -> Void
     var hasAccess: (URL) -> Bool = { access($0.path, R_OK | W_OK) == 0 }
+
+    var keeper: IconKeeper? = nil
 
     // Only an explicit user request can reach AppKit. The CLI, the menu and
     // scripted calls all pass through this same gate.
@@ -249,35 +299,54 @@ struct BadgeFold {
         guard command.prompt else {
             throw Problem("Access needed. Rerun with --prompt to open the macOS dialog.", code: 77)
         }
-        let folder = pref.key == trackedKey
-        return try authorize(folder ? pref.file.deletingLastPathComponent() : pref.file, folder, label)
+        return try authorize(pref.file, label)
     }
 
-    func start(_ command: Command) throws {
-        if CommandLine.arguments.count == 1 && Terminal.available {
-            try Terminal.run(self)
-        } else {
-            print(try run(command))
+    func locked<T>(wait: Bool = false, _ operation: () throws -> T) throws -> T {
+        let folder = journal.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let lock = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard lock >= 0 else { throw Problem("Cannot open the BadgeFold restore folder.") }
+        defer { close(lock) }
+        // Foreground undo must be able to follow an in-flight helper update.
+        // The helper itself backs off instead of blocking the run loop.
+        let deadline = ProcessInfo.processInfo.systemUptime + (wait ? 4 : 0)
+        while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK, ProcessInfo.processInfo.systemUptime < deadline else {
+                throw Problem("BadgeFold is busy. Try again.", code: 75)
+            }
+            Thread.sleep(forTimeInterval: 0.05)
         }
+        return try operation()
     }
 
     @discardableResult
     func run(_ command: Command) throws -> String {
-        // Serialize mutating commands, including their restore records. Re-reading
-        // the preferences still matters since System Settings can edit them too.
-        var lock: Int32 = -1
-        if !command.dry && [.hide, .restore, .iconHide, .iconRestore].contains(command.action) {
-            let folder = journal.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            lock = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard lock >= 0 else { throw Problem("Cannot open the BadgeFold restore folder.") }
-            guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
-                close(lock)
-                throw Problem("Another BadgeFold command is open. Finish it before trying again.")
+        if command.dry || [.status, .help, .version].contains(command.action) { return try execute(command) }
+        let result = try locked(wait: keeper != nil) { try execute(command) }
+        guard command.action == .iconKeep else { return result }
+        // Wait outside the lock for the helper to verify its own access.
+        for _ in 0..<60 {
+            switch iconMode {
+            case .active: return "Keep icon hidden is active."
+            case .starting: Thread.sleep(forTimeInterval: 0.1)
+            case .needsAccess: throw Problem("Helper needs file access. Retry icon keep --prompt.", code: 77)
+            case .paused: throw Problem("Helper paused. Check Login Items & Extensions.")
+            case .failed: throw Problem("Helper couldn’t update Control Center. Retry Keep.")
+            case .off: throw Problem("Keep mode was stopped.")
             }
         }
-        defer { if lock >= 0 { close(lock) } }
+        throw Problem("Helper not ready. Check badgefold status.")
+    }
+
+    private func execute(_ command: Command) throws -> String {
+        if command.action == .iconStop {
+            if command.dry { return "Would stop the icon helper and forget file access." }
+            guard let keeper else { return "Keep mode is off." }
+            try keeper.stop()
+            return "Helper stopped. Icon setting unchanged."
+        }
         let undo = try Undo.load(journal)
         switch command.action {
         case .version: return version
@@ -290,8 +359,59 @@ struct BadgeFold {
                 lines.append("  \(status)  \(current.apps[id]!)  [\(id)]")
             }
             lines.append("Saved for undo: \(undo.added.count) apps   ·   Icon: \(undo.icon == nil ? "unmanaged" : "hide requested")")
+            let mode = iconMode
+            lines.append("Keep icon hidden: " + (mode == .needsAccess ? "needs access" : mode.rawValue))
+            if mode == .needsAccess { lines.append("Renew with badgefold icon keep --prompt") }
+            if mode == .paused { lines.append("Check Login Items & Extensions, then retry badgefold icon keep.") }
+            if mode == .failed { lines.append("Couldn’t apply the icon setting. Retry badgefold icon keep.") }
             return lines.joined(separator: "\n")
-        case .hide, .restore:
+        case .iconKeep:
+            if command.dry {
+                switch iconMode {
+                case .active:
+                    guard let keeper, let session = try IconSession.load(keeper.file) else { return "Keep mode is off." }
+                    if let legacy = session.legacyFolder {
+                        if let data = IconFileAccess.narrow(legacy, to: menu.file),
+                           let grant = IconFileAccess.open(data, for: menu.file) {
+                            grant.url.stopAccessingSecurityScopedResource()
+                            return "Keep mode is active. File-only migration is available."
+                        }
+                        return "Keep mode is active. Upgrading may require approval for one file."
+                    }
+                    return session.bookmark == nil ? "Keep mode is active with existing access." :
+                        "Keep mode is active with a single-file bookmark."
+                case .starting: return "The login helper is starting."
+                case .needsAccess: return "The login helper needs renewed Control Center file access. No changes."
+                default: break
+                }
+                if hasSavedIconAccess {
+                    return "Saved Control Center approval is available. The helper verifies access at startup."
+                }
+                if hasAccess(menu.file) {
+                    return "This terminal has access. The login helper verifies its own access at startup."
+                }
+                return "Control Center file approval needed. No dialog opened or settings changed."
+            }
+            guard let keeper else { throw Problem("Icon helper unavailable.") }
+            if keeper.mode == .active || keeper.mode == .starting { return "Icon helper already enabled." }
+            let saved = savedIconAccess()
+            defer { saved?.url.stopAccessingSecurityScopedResource() }
+            let grant: URL?
+            if keeper.mode == .needsAccess {
+                guard command.prompt else { throw Problem("Renew file access with --prompt.", code: 77) }
+                grant = try authorize(menu.file, "Keep Icon Hidden")
+            } else {
+                grant = try permission(for: menu, command: command, label: "Keep Icon Hidden")
+            }
+            defer { grant?.stopAccessingSecurityScopedResource() }
+            let expected = menu.file.standardizedFileURL
+            if let grant, grant.standardizedFileURL.path != expected.path { throw Problem("Unexpected file. No changes.") }
+            _ = try MenuItems(menu.read())
+            let bookmark = try grant.map { try IconFileAccess.create(for: $0) } ?? saved?.bookmark
+            try keeper.start(bookmark: bookmark)
+            return "Starting icon helper."
+        case .iconStop: return "Keep mode is off."
+        case .hide, .show, .restore:
             return try changeActivity(command, undo)
         case .iconHide, .iconRestore:
             return try changeIcon(command, undo)
@@ -302,7 +422,14 @@ struct BadgeFold {
         var undo = state
         let hide = command.action == .hide
         let before = try Activity(activity.read())
-        let ids = hide ? try before.pending(command.ids) : undo.added
+        let ids: [String]
+        if command.action == .show {
+            let selected = Set(command.ids)
+            guard selected.isSubset(of: before.apps.keys) else { throw Problem("The app list changed. Try again.") }
+            ids = selected.intersection(before.hidden).sorted()
+        } else {
+            ids = hide ? try before.pending(command.ids) : undo.added
+        }
         guard !ids.isEmpty else {
             if hide && !before.apps.isEmpty {
                 if !command.dry { refresh() }
@@ -320,7 +447,7 @@ struct BadgeFold {
         guard before.original == now.original else {
             throw Problem("Settings changed. Please retry.")
         }
-        if hide && !Set(ids).isSubset(of: now.apps.keys) {
+        if command.action != .restore && !Set(ids).isSubset(of: now.apps.keys) {
             throw Problem("The app list changed. Review it again.")
         }
         let next: NSArray?
@@ -348,8 +475,8 @@ struct BadgeFold {
             refresh()
         }
         if !hide {
-            undo.added = []
-            undo.removeEmptyList = false
+            undo.added.removeAll { ids.contains($0) }
+            if undo.added.isEmpty { undo.removeEmptyList = false }
             try undo.save(journal)
         }
         if !hide { return "Count settings restored." }
@@ -358,18 +485,32 @@ struct BadgeFold {
     }
 
     private func changeIcon(_ command: Command, _ state: Undo) throws -> String {
-        var undo = state
         let hide = command.action == .iconHide
-        if !hide && undo.icon == nil { return "No icon change to undo." }
-        if command.dry { return hide ? "Would hide the small icon for all apps." : "Would restore the small icon." }
+        if command.dry {
+            return hide ? "Would hide the small icon once." : "Would stop the helper and restore the icon."
+        }
+        let saved = savedIconAccess()
+        defer { saved?.url.stopAccessingSecurityScopedResource() }
+        if !hide {
+            if let keeper, keeper.mode != .off { try keeper.stop() }
+            if state.icon == nil { return "No icon change to undo." }
+        }
         let grant = try permission(for: menu, command: command, label: hide ? "Hide Icon" : "Restore Icon")
         defer { grant?.stopAccessingSecurityScopedResource() }
-        var items = try MenuItems(menu.read())
+        return try applyIcon(hide: hide, state: state, items: MenuItems(menu.read()))
+    }
+
+    func applyIcon(hide: Bool, state: Undo, items initial: MenuItems, keeping: Bool = false) throws -> String {
+        var undo = state
+        var items = initial
         if hide && undo.icon == nil {
-            if items.allowed == false {
-                return "Icon already hidden in settings."
+            switch items.allowed {
+            case false:
+                guard keeping else { return "Icon already hidden in settings." }
+                undo.icon = .disabled
+            case true: undo.icon = .allowed
+            case nil: undo.icon = items.original == nil ? .missingKey : .missingEntry
             }
-            undo.icon = items.allowed != nil ? .allowed : (items.original == nil ? .missingKey : .missingEntry)
             try undo.save(journal)
         }
 
@@ -398,9 +539,19 @@ struct BadgeFold {
             }
             return "Icon preference saved."
         } else {
-            if items.allowed == false || (items.allowed == nil && undo.icon == .allowed) { try set(true) }
-            if undo.icon != .allowed && items.allowed != nil {
-                try set(nil, removeEmpty: undo.icon == .missingKey)
+            switch undo.icon {
+            case .disabled:
+                if items.allowed != false { try set(false) }
+            case .allowed:
+                if items.allowed != true { try set(true) }
+            case .missingEntry, .missingKey:
+                if items.allowed != nil {
+                    // Validate ownership before making the first of two writes.
+                    _ = try items.updated(nil)
+                    if items.allowed == false { try set(true) }
+                    try set(nil, removeEmpty: undo.icon == .missingKey)
+                }
+            case nil: return "No icon change to undo."
             }
             undo.icon = nil
             try undo.save(journal)
@@ -413,15 +564,18 @@ struct BadgeFold {
 // ignored by NSOpenPanel and would leave the user browsing Library/Preferences.
 @MainActor
 enum Consent {
-    static func panel(for target: URL, folder: Bool, action: String) -> NSOpenPanel {
+    static func panel(for target: URL, action: String) -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.title = "BadgeFold"
         panel.prompt = "Allow"
-        panel.message = folder
-            ? "BadgeFold · \(action)\nAllow this folder to change the small icon for all apps."
-            : "BadgeFold · \(action)\nAllow this file to update the blue count. App access stays the same."
-        panel.canChooseDirectories = folder
-        panel.canChooseFiles = !folder
+        if action == "Keep Icon Hidden" {
+            panel.message = "BadgeFold · Keep Icon Hidden\nAllow BadgeFold to remember this Control Center file so it can reapply the icon setting after unlock."
+        } else {
+            let setting = target.lastPathComponent == "group.com.apple.controlcenter.plist" ? "small icon" : "blue count"
+            panel.message = "BadgeFold · \(action)\nAllow this file to update the \(setting) once. Access won’t be saved."
+        }
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
         panel.canCreateDirectories = false
         panel.showsHiddenFiles = true
         panel.allowsMultipleSelection = false
@@ -429,15 +583,16 @@ enum Consent {
         return panel
     }
 
-    static func authorize(_ target: URL, folder: Bool, action: String) throws -> URL? {
+    static func authorize(_ target: URL, action: String) throws -> URL? {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        if app.activationPolicy() != .regular { app.setActivationPolicy(.accessory) }
         app.activate()
-        let picker = panel(for: target, folder: folder, action: action)
+        let picker = panel(for: target, action: action)
         guard picker.runModal() == .OK, let chosen = picker.url else {
             throw Problem("Cancelled. This setting was left alone.", code: 130)
         }
-        guard chosen.standardizedFileURL.path == target.standardizedFileURL.path else {
+        guard chosen.standardizedFileURL.path == target.standardizedFileURL.path,
+              IconFileAccess.isRegularFile(chosen) else {
             chosen.stopAccessingSecurityScopedResource()
             throw Problem("That location is different. Retry and click Allow without navigating away.")
         }
@@ -450,11 +605,23 @@ enum Consent {
 struct Main {
     @MainActor static func main() {
         do {
-            let command = try Command(Array(CommandLine.arguments.dropFirst()))
-            if command.action == .version { print(version); return }
-            if command.action == .help { print(usage); return }
+            let args = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn_") }
+            if args == ["--test-ui"] { try BadgeFoldWindow.selfTest(); return }
+            let fromFinder = getppid() == 1 && Bundle.main.bundleURL.pathExtension == "app"
+            let launch = try Launch(args, fromFinder: fromFinder)
+            if case let .command(command) = launch {
+                if command.action == .version { print(version); return }
+                if command.action == .help { print(usage); return }
+            }
             guard getuid() != 0 else { throw Problem("Run badgefold as your own user, without sudo.") }
             guard #available(macOS 27.3, *) else { throw Problem("BadgeFold needs macOS 27.3 or later.") }
+            // Ask Launch Services to focus an existing window or launch the app.
+            // A shell command should return immediately and leave Terminal usable.
+            if case .window = launch, !fromFinder, let binary = Bundle.main.executableURL,
+               let bundle = Launch.application(for: binary) {
+                guard NSWorkspace.shared.open(bundle) else { throw Problem("Couldn’t open BadgeFold.") }
+                return
+            }
             let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
             let blue = library.appendingPathComponent("Preferences/com.apple.universalaccess.plist")
             let cc = library.appendingPathComponent("Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist")
@@ -462,12 +629,28 @@ struct Main {
             let tool = BadgeFold(
                 activity: Preference(file: blue, domain: "com.apple.universalaccess", key: hiddenKey),
                 menu: Preference(file: cc, domain: cc.deletingPathExtension().path, key: trackedKey),
-                journal: journal, authorize: Consent.authorize, refresh: {
+                journal: journal, authorize: { url, action in
+                    if Thread.isMainThread {
+                        return try MainActor.assumeIsolated { try Consent.authorize(url, action: action) }
+                    }
+                    return try DispatchQueue.main.sync { try Consent.authorize(url, action: action) }
+                }, refresh: {
                     let name = "com.apple.accessibility.api-usage.live-activity-hidden-clients.changed" as CFString
                     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                                          CFNotificationName(rawValue: name), nil, nil, true)
-                })
-            try tool.start(command)
+                }, keeper: IconKeeper(library: library, directory: journal.deletingLastPathComponent()))
+            switch launch {
+            case .worker(let id):
+                // Creating NSApplication here registers the worker as the app
+                // to reopen. Finder must launch the settings window separately.
+                IconMonitor(tool: tool, id: id).run()
+            case .window:
+                BadgeFoldWindow.open(tool)
+            case .terminal:
+                try Terminal.run(tool)
+            case .command(let command):
+                print(try tool.run(command))
+            }
         } catch {
             FileHandle.standardError.write(Data("badgefold: \(error.localizedDescription)\n".utf8))
             exit((error as? Problem)?.code ?? 1)
