@@ -4,7 +4,7 @@ SOURCES = $(wildcard Sources/*.swift)
 PREFIX ?= $(HOME)/.local
 BIN = $(PREFIX)/bin/badgefold
 
-.PHONY: all test test-picker test-terminal install uninstall release
+.PHONY: all test test-picker test-terminal install uninstall archive bundle release
 all: .build/badgefold
 
 .build/badgefold: $(SOURCES) Makefile
@@ -39,3 +39,9 @@ test-terminal:
 
 release: test test-terminal
 	bash scripts/release.sh
+
+archive: test
+	sh scripts/archive.sh
+
+bundle:
+	sh scripts/bundle.sh
