@@ -42,6 +42,9 @@ struct Tests {
             return target
         }, refresh: { refreshed += 1 })
         func run(_ args: String...) throws { try tool.run(Command(args)) }
+        try tool.interactive(read: { "" })
+        try rejected("unknown menu choice") { try tool.interactive(read: { "z" }) }
+        try check("pressing Return never asks for permission", grants.isEmpty && refreshed == 0)
         try run("hide", "--dry-run")
         try run("icon", "hide", "--dry-run")
         try run("restore")
@@ -54,12 +57,19 @@ struct Tests {
         try check("dry run and cancellation leave no trace", grants.isEmpty && !FileManager.default.fileExists(atPath: journal.path))
         try run("hide", "org.sample.one")
         try check("hide selected app", try Activity(live.read()).hidden == ["org.sample.one"])
+        try tool.interactive(read: { "1" })
+        try run("hide", "--dry-run")
+        try check("no refresh in preview", refreshed == 2)
         try run("hide")
-        try run("hide")
+        try check("refresh stale badge without prompting again", refreshed == 3 && grants.count == 2)
         try check("second apply deduplicates, repeated command is a no-op", try Activity(live.read()).hidden == ["org.sample.one", "/bin/two"] && grants == [live.file, live.file])
         try run("restore")
-        try check("restore removes originally absent key", try (live.read() as NSDictionary).isEqual(to: original) && refreshed == 3)
+        try check("restore removes originally absent key", try (live.read() as NSDictionary).isEqual(to: original) && refreshed == 4)
         try live.write(from: nil, to: ["prior"] as NSArray)
+        try tool.interactive(read: { "2" })
+        try check("hide both from the menu", try MenuItems(menu.read()).allowed == false && grants.last?.path == root.path)
+        try tool.interactive(read: { "3" })
+        try check("restore both from the menu", try MenuItems(menu.read()).allowed == nil && Activity(live.read()).hidden == ["prior"])
         try run("hide")
         let previous = try Activity(live.read()).hidden
         try live.write(from: previous as NSArray, to: (previous + ["later"]) as NSArray)
