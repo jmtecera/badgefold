@@ -1,0 +1,5 @@
+.build/
+*.bundle
+.DS_Store
+BadgeFold.zip
+dist/
