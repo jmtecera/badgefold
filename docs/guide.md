@@ -8,6 +8,17 @@ Use the [Homebrew instructions](../README.md#homebrew) with Homebrew 7 or later.
 
 Look for `Pouring badgefold-…bottle.tar.gz` during installation. If Homebrew proposes a source build and you want to avoid installing developer tools, cancel and check for a matching release. Building from source requires Apple's Command Line Tools.
 
+### Upgrading to 0.6.0
+
+Use `brew upgrade badgefold` to update. If **Reapply after unlock** was off, no further setup is needed. If it was on in 0.5.3 or earlier, run these commands once after upgrading to move your existing setup to the new helper.
+
+```sh
+badgefold icon keep
+badgefold status
+```
+
+Wait for `Keep icon hidden: active`. If the status says `starting`, check again in a few seconds. If it says `needs access`, run `badgefold icon keep --prompt` to [renew access to the Control Center file](#permissions).
+
 ### Switching from an earlier preview
 
 Run `type -a badgefold` and `brew list --versions badgefold` to identify older copies. If you installed the earlier local formula, uninstall it with `brew uninstall local/badgefold/badgefold` before installing the new formula. If you installed the old cask, use `brew uninstall --cask badgefold`. Remove a previous per-user copy from `~/.local/bin` only after confirming which version you want to keep. Upgrades use the same undo record.
@@ -56,9 +67,9 @@ The optional helper starts at login and reapplies the small icon setting when yo
 
 **Hiding the icon makes app control less visible.** Apps keep their permissions. Choose **Keep icon hidden** in the terminal menu, turn on **Reapply after unlock** in the window or run `badgefold icon keep` to use existing access. If you previously used `badgefold icon hide`, BadgeFold keeps the original undo record.
 
-The login helper is part of BadgeFold.app. Look for the Eclipse icon under **System Settings → General → Login Items → Background App Activity**. macOS may show a notification when you enable it.
+BadgeFold.app includes a separately signed copy of **BadgeFold Helper**. When you enable **Reapply after unlock**, BadgeFold copies it to `~/Library/Application Support/BadgeFold/BadgeFold Helper.app`. Look for **BadgeFold Helper** under **System Settings → General → Login Items → Background App Activity**. macOS may show a notification when you enable it.
 
-If you already use the helper, run `badgefold icon keep` once after upgrading. This registers the updated app and keeps your saved settings. When upgrading from 0.5.2 or earlier, the old generic `badgefold` row may take a moment to disappear. Use `badgefold status` to confirm the helper is active.
+The helper has its own version. Upgrading or reinstalling BadgeFold leaves the same helper revision in place. Homebrew can remove old versions of the main app without breaking the helper’s login path.
 
 Run `badgefold status` to check the saved request and helper state. BadgeFold cannot see whether the icon is on screen.
 
@@ -97,8 +108,16 @@ If you approved a folder in an earlier version, BadgeFold tries to narrow that a
 
 ## Uninstall
 
-**Stop the helper before removing the executable.** Run `badgefold icon restore` to restore the previous icon setting, or `badgefold icon stop` to leave the current setting in place. Run `badgefold restore` separately to undo the blue count changes.
+**Stop the helper before uninstalling BadgeFold.** Run `badgefold icon stop` to leave the current icon setting in place, or `badgefold icon restore` to restore the previous setting. To undo changes to the blue count, run `badgefold restore` separately.
 
 Keep `~/Library/Application Support/BadgeFold/restore.json` until you've restored your settings. It records the app IDs BadgeFold added to the opt-out list and the original icon setting. If you change the same setting separately, BadgeFold can't distinguish that edit from its own.
 
-For Homebrew, run `brew uninstall badgefold`. To remove the tap as well, run `brew untap jmtecera/tools` if you have no other packages from it. If you used `make install` from source, run `make uninstall` in the source folder instead.
+For Homebrew, run `brew uninstall badgefold`. To remove the tap as well, run `brew untap jmtecera/tools` if you have no other packages from it. For a source install, run `make uninstall` in the source folder.
+
+**Already removed the main app?** Homebrew leaves the per-user helper in place. If you enabled it in 0.6.0 or later, you can still stop and remove it directly.
+
+```sh
+"$HOME/Library/Application Support/BadgeFold/BadgeFold Helper.app/Contents/MacOS/BadgeFoldHelper" icon stop
+```
+
+This removes the helper and its saved access, leaving your menu bar settings and undo record intact.
