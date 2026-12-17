@@ -17,6 +17,23 @@ struct Tests {
         let app = build.appendingPathComponent("BadgeFold.app").resolvingSymlinksInPath()
         try check("the command symlink opens its containing app",
                   Launch.application(for: build.appendingPathComponent("badgefold"))?.path == app.path)
+        guard let bundle = Bundle(url: app), let icon = bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
+              let resources = bundle.resourceURL else { throw Problem("Missing app icon metadata") }
+        try check("the login item's parent contains the Eclipse icon",
+                  bundle.bundleIdentifier == "com.github.jmtecera.badgefold" && icon == "BadgeFold.icns" &&
+                  Data(contentsOf: resources.appendingPathComponent(icon)).prefix(4) == Data("icns".utf8))
+        let agent = app.appendingPathComponent("Contents/Library/LaunchAgents/\(IconLoginItem.plistName)")
+        guard let job = try unpack(Data(contentsOf: agent)) as? Dict,
+              let program = job["BundleProgram"] as? String, let args = job["ProgramArguments"] as? [String] else {
+            throw Problem("Missing bundled login item")
+        }
+        try check("the login item launches this bundle's executable",
+                  job["Label"] as? String == IconLoginItem.label && IconLoginItem.label != IconLoginItem.legacyLabel &&
+                  job["Program"] == nil && app.appendingPathComponent(program).path == bundle.executableURL?.path)
+        guard args.first == "badgefold", case .bundledWorker = try Launch(Array(args.dropFirst()), fromFinder: true) else {
+            throw Problem("Bundled agent did not select the background worker")
+        }
+        try rejected("the bundled worker cannot be started by an interactive command") { _ = try Launch(["icon", "watch"]) }
         try check("a standalone executable does not open its enclosing directory",
                   Launch.application(for: build.appendingPathComponent("tests")) == nil)
         guard case .window = try Launch([], fromFinder: true, interactive: false) else {
@@ -35,6 +52,56 @@ struct Tests {
             throw Problem("Status opened a user interface")
         }
         try check("explicit status stays in the shell", command.action == .status)
+    }
+
+    static func testLoginUpgrade(_ root: URL, _ tool: BadgeFold) throws {
+        let legacy = root.appendingPathComponent("old.plist")
+        let login = IconLoginItem(legacyPlist: legacy)
+        let state = root.appendingPathComponent("opt-in.json")
+        let id = UUID()
+        let grant = Data([5, 2])
+        let args = ["/test/bin/badgefold", "icon", "watch", id.uuidString]
+        let raw = try pack(["Label": IconLoginItem.legacyLabel, "ProgramArguments": args] as Dict)
+        try raw.write(to: legacy)
+        try check("the migration recognizes an existing opt-in", try login.legacyData(matching: id) == raw)
+        try rejected("a different helper session is left alone") { _ = try login.legacyData(matching: UUID()) }
+        try IconSession(id: id, bookmark: grant, mode: .active, pid: getpid()).save(to: state)
+        var calls = 0
+        var fail = true
+        var client = tool
+        client.keeper = IconKeeper(file: state, install: { workerID in
+            calls += 1
+            guard !fail, workerID == id else { throw Problem("Test registration failure") }
+            if login.hasLegacyJob { try FileManager.default.removeItem(at: legacy) }
+            guard var enrolled = try IconSession.load(state), enrolled.bookmark == grant else {
+                throw Problem("Lost approval during upgrade")
+            }
+            enrolled.mode = .active
+            enrolled.pid = getpid()
+            try enrolled.save(to: state)
+        }, uninstall: { throw Problem("Must not uninstall the active helper before migration") },
+           hasLegacyJob: { login.hasLegacyJob })
+        try client.run(Command(["icon", "keep", "--dry-run"]))
+        try check("a preview leaves the old registration untouched", calls == 0 && login.hasLegacyJob)
+        try rejected("login upgrade failure is reported") { try client.run(Command(["icon", "keep"])) }
+        try check("failed migration preserves the running helper and bookmark",
+                  try client.iconMode == .active && IconSession.load(state)?.bookmark == grant && Data(contentsOf: legacy) == raw)
+        fail = false
+        try client.run(Command(["icon", "keep"]))
+        try client.run(Command(["icon", "keep"]))
+        try check("repeat keep migrates once without granting new access",
+                  try calls == 2 && !login.hasLegacyJob && client.iconMode == .active && IconSession.load(state)?.id == id)
+        for oldVersion in [nil, "0.5.2"] as [String?] {
+            let before = calls
+            try IconSession(id: id, bookmark: grant, mode: .active, pid: getpid(), registeredVersion: oldVersion).save(to: state)
+            let preview = try client.run(Command(["icon", "keep", "--dry-run"]))
+            try check("a bundled upgrade preview leaves registration alone", preview.contains(version) && calls == before)
+            try client.run(Command(["icon", "keep"]))
+            try client.run(Command(["icon", "keep"]))
+            let updated = try IconSession.load(state)
+            try check("an older bundled helper refreshes once and keeps its file approval",
+                      calls == before + 1 && updated?.registeredVersion == version && updated?.bookmark == grant)
+        }
     }
 
     static func main() throws {
@@ -72,6 +139,7 @@ struct Tests {
             grants.append(target)
             return target
         }, refresh: { refreshed += 1 }, hasAccess: { _ in false })
+        try testLoginUpgrade(root, tool)
         func run(_ args: String...) throws {
             let prompt = args.contains("--dry-run") ? [] : ["--prompt"]
             try tool.run(Command(args + prompt))

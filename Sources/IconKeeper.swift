@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import ServiceManagement
 
 enum IconMode: String, Codable {
     case off, starting, active, needsAccess, failed, paused
@@ -14,12 +15,13 @@ struct IconSession: Codable {
     // 0.5.0 stored a directory. Only the migration reads this field.
     var legacyFolder: Data? = nil
     private enum CodingKeys: String, CodingKey {
-        case id, bookmark, mode, pid, started
+        case id, bookmark, mode, pid, started, registeredVersion
         case legacyFolder = "folder"
     }
     var mode: IconMode = .starting
     var pid: Int32?
     var started = Date()
+    var registeredVersion: String?
 
     func save(to url: URL) throws {
         var fileOnly = self
@@ -86,73 +88,96 @@ struct IconFileAccess {
     }
 }
 
-// One user-visible Login Items entry. No privileged service or second executable.
+// Register the agent from inside BadgeFold.app so Login Items can use the
+// app's name and icon. Older releases installed a standalone launchd plist.
 struct IconLoginItem {
-    let label: String
-    let plist: URL
-    let executable: URL
-    var domain: String { "gui/\(getuid())" }
+    static let legacyLabel = "com.github.jmtecera.badgefold.icon"
+    static let label = "com.github.jmtecera.badgefold.reapply"
+    static let plistName = label + ".plist"
 
-    static func current(library: URL) -> Self {
-        let name = "com.github.jmtecera.badgefold.icon"
-        let actual = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        // Retain a stable Homebrew symlink when it points to this executable.
-        let invoked = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
-        let path = invoked.resolvingSymlinksInPath().path == actual.resolvingSymlinksInPath().path ? invoked : actual
-        return Self(label: name, plist: library.appendingPathComponent("LaunchAgents/\(name).plist"), executable: path)
-    }
+    let legacyPlist: URL
+    private var service: SMAppService { .agent(plistName: Self.plistName) }
+    private var domain: String { "gui/\(getuid())" }
+    var hasLegacyJob: Bool { FileManager.default.fileExists(atPath: legacyPlist.path) }
 
-    private func launchctl(_ args: [String]) throws -> Bool {
+    // launchctl is only needed to retire a pre-bundle agent. For a handoff
+    // make sure launchd actually spawned the replacement, not just loaded it.
+    private func launchctl(_ args: [String]) throws -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         p.arguments = args
-        p.standardOutput = FileHandle.nullDevice
+        let output = Pipe()
+        p.standardOutput = output
         p.standardError = FileHandle.nullDevice
         try p.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        return p.terminationStatus == 0
+        return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+    }
+
+    private func waitForBundledWorker() throws {
+        let name = "\(domain)/\(Self.label)"
+        for _ in 0..<30 {
+            if let info = try launchctl(["print", name]), info.contains("state = running"),
+               info.contains("parent bundle identifier = com.github.jmtecera.badgefold") { return }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        throw Problem("Couldn’t start the bundled helper. The old login item was left in place.")
+    }
+
+    func legacyData(matching id: UUID?) throws -> Data? {
+        guard hasLegacyJob else { return nil }
+        guard IconFileAccess.isRegularFile(legacyPlist), let data = try? Data(contentsOf: legacyPlist),
+              let job = try unpack(data) as? Dict, job["Label"] as? String == Self.legacyLabel,
+              let args = job["ProgramArguments"] as? [String], args.count == 4,
+              URL(fileURLWithPath: args[0]).lastPathComponent == "badgefold",
+              args[1] == "icon", args[2] == "watch", let oldID = UUID(uuidString: args[3]),
+              id == nil || id == oldID else {
+            throw Problem("Unrecognized login item. Leaving it alone.")
+        }
+        return data
+    }
+
+    private func removeLegacy(_ bytes: Data) throws {
+        guard try legacyData(matching: nil) == bytes else { throw Problem("The old login item changed. Retry.") }
+        let name = "\(domain)/\(Self.legacyLabel)"
+        if try launchctl(["print", name]) != nil, try launchctl(["bootout", name]) == nil {
+            throw Problem("Couldn’t unload BadgeFold’s old login item.")
+        }
+        try FileManager.default.removeItem(at: legacyPlist)
     }
 
     func register(_ id: UUID) throws {
-        let fm = FileManager.default
-        guard fm.isExecutableFile(atPath: executable.path) else { throw Problem("Install BadgeFold before enabling the helper.") }
-        try fm.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let job: Dict = [
-            "Label": label,
-            "ProgramArguments": [executable.path, "icon", "watch", id.uuidString],
-            "RunAtLoad": true,
-            "KeepAlive": ["SuccessfulExit": false],
-            "ThrottleInterval": 15,
-            "ProcessType": "Background",
-            "LimitLoadToSessionType": "Aqua"
-        ]
-        let bytes = try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
-        try bytes.write(to: plist, options: .withoutOverwriting)
+        let agent = service
+        let old = try legacyData(matching: id)
+        guard agent.status != .requiresApproval,
+              old == nil || SMAppService.statusForLegacyPlist(at: legacyPlist) != .requiresApproval else {
+            throw Problem("Allow BadgeFold in Login Items & Extensions, then retry.")
+        }
         do {
-            guard try launchctl(["bootstrap", domain, plist.path]) else {
-                throw Problem("Couldn’t start BadgeFold. Check Login Items & Extensions.")
-            }
+            if agent.status == .enabled { try agent.unregister() }
+            try agent.register()
         } catch {
-            try? fm.removeItem(at: plist)
-            throw error
+            throw Problem("Couldn’t register BadgeFold in Login Items. \(error.localizedDescription)")
+        }
+        if let old {
+            do {
+                guard agent.status == .enabled else {
+                    throw Problem("Check BadgeFold in Login Items & Extensions.")
+                }
+                try waitForBundledWorker()
+                try removeLegacy(old)
+            } catch {
+                try? agent.unregister()
+                throw error
+            }
         }
     }
 
     func unregister() throws {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: plist.path) {
-            guard let job = try unpack(Data(contentsOf: plist)) as? Dict,
-                  job["Label"] as? String == label, let args = job["ProgramArguments"] as? [String],
-                  args.count == 4, args[1] == "icon", args[2] == "watch", UUID(uuidString: args[3]) != nil else {
-                throw Problem("Unrecognized login item. Leaving it alone.")
-            }
-            try fm.removeItem(at: plist)
-        }
-        if try launchctl(["print", "\(domain)/\(label)"]) {
-            guard try launchctl(["bootout", "\(domain)/\(label)"]) else {
-                throw Problem("Keep mode is off. Couldn’t unload the login item.")
-            }
-        }
+        if let old = try legacyData(matching: nil) { try removeLegacy(old) }
+        let agent = service
+        if agent.status == .enabled || agent.status == .requiresApproval { try agent.unregister() }
     }
 }
 
@@ -160,16 +185,26 @@ struct IconKeeper {
     let file: URL
     let install: (UUID) throws -> Void
     let uninstall: () throws -> Void
+    let hasLegacyJob: () -> Bool
 
-    init(file: URL, install: @escaping (UUID) throws -> Void, uninstall: @escaping () throws -> Void) {
+    init(file: URL, install: @escaping (UUID) throws -> Void, uninstall: @escaping () throws -> Void,
+         hasLegacyJob: @escaping () -> Bool = { false }) {
         self.file = file
         self.install = install
         self.uninstall = uninstall
+        self.hasLegacyJob = hasLegacyJob
     }
 
     init(library: URL, directory: URL) {
-        let job = IconLoginItem.current(library: library)
-        self.init(file: directory.appendingPathComponent("icon-keep.json"), install: job.register, uninstall: job.unregister)
+        let job = IconLoginItem(legacyPlist: library.appendingPathComponent("LaunchAgents/\(IconLoginItem.legacyLabel).plist"))
+        self.init(file: directory.appendingPathComponent("icon-keep.json"), install: job.register,
+                  uninstall: job.unregister, hasLegacyJob: { job.hasLegacyJob })
+    }
+
+    // A running agent may still refer to an older Homebrew Cellar path.
+    // Only an explicit keep request should refresh its registration.
+    func needsMigration(_ session: IconSession) -> Bool {
+        hasLegacyJob() || (session.mode == .active && session.registeredVersion != version)
     }
 
     var mode: IconMode {
@@ -184,18 +219,23 @@ struct IconKeeper {
     }
 
     func start(bookmark: Data?) throws {
-        guard mode != .active && mode != .starting else { return }
         let previous = try IconSession.load(file)
-        if previous != nil { try uninstall() }
-        let session = IconSession(id: UUID(), bookmark: bookmark)
+        let migrating = previous.map(needsMigration) ?? false
+        guard mode != .starting && (mode != .active || migrating) else { return }
+        // Migration keeps the ID so the existing helper can continue if
+        // registering the replacement fails. A fresh opt-in gets a new ID.
+        let id = migrating ? (previous?.id ?? UUID()) : UUID()
+        let session = IconSession(id: id, bookmark: bookmark, registeredVersion: version)
         do {
             try session.save(to: file)
             try install(session.id)
         } catch {
             if var previous {
                 // Preserve the last grant for a retry without claiming it is running.
-                previous.mode = .paused
-                previous.pid = nil
+                if !migrating {
+                    previous.mode = .paused
+                    previous.pid = nil
+                }
                 try previous.save(to: file)
             } else {
                 try? FileManager.default.removeItem(at: file)

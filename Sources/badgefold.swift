@@ -3,7 +3,7 @@ import CoreFoundation
 import Darwin
 import Foundation
 
-let version = "0.5.2"
+let version = "0.5.3"
 let usage = """
 BadgeFold \(version)
 
@@ -248,7 +248,7 @@ struct Command {
 
 // Choose the interface before touching preferences or starting AppKit.
 enum Launch {
-    case terminal, window, command(Command), worker(UUID)
+    case terminal, window, command(Command), worker(UUID), bundledWorker
 
     // Homebrew and make install both expose the executable through a symlink.
     // In that case Bundle.main points at bin, not the containing application.
@@ -259,8 +259,30 @@ enum Launch {
         return app
     }
 
+    // Service Management looks for its plist inside the calling app.
+    // Preserve stdin and the terminal when invoked through a bin symlink.
+    func enterBundleIfNeeded() throws {
+        switch self {
+        case .terminal: break
+        case .command(let command) where !command.dry && [.iconKeep, .iconStop, .iconRestore].contains(command.action): break
+        default: return
+        }
+        guard Bundle.main.bundleURL.pathExtension != "app", let executable = Bundle.main.executableURL,
+              let app = Self.application(for: executable), let binary = Bundle(url: app)?.executableURL,
+              binary.path != CommandLine.arguments[0] else { return }
+        try binary.withUnsafeFileSystemRepresentation { path in
+            guard let path else { throw Problem("Missing app executable.") }
+            var args = Array(UnsafeBufferPointer(start: CommandLine.unsafeArgv, count: Int(CommandLine.argc) + 1))
+            args[0] = UnsafeMutablePointer(mutating: path)
+            execv(path, &args)
+            throw Problem("Couldn’t open BadgeFold.app.")
+        }
+    }
+
     init(_ args: [String], fromFinder: Bool = false, interactive: Bool = Terminal.available) throws {
         switch args {
+        case ["icon", "watch"] where fromFinder:
+            self = .bundledWorker
         case ["--gui"]:
             self = .window
         case ["--tui"]:
@@ -378,6 +400,9 @@ struct BadgeFold {
                         }
                         return "Keep mode is active. Upgrading may require approval for one file."
                     }
+                    if keeper.needsMigration(session) {
+                        return "Keep mode is active. Run badgefold icon keep to update the login item for BadgeFold \(version)."
+                    }
                     return session.bookmark == nil ? "Keep mode is active with existing access." :
                         "Keep mode is active with a single-file bookmark."
                 case .starting: return "The login helper is starting."
@@ -393,7 +418,14 @@ struct BadgeFold {
                 return "Control Center file approval needed. No dialog opened or settings changed."
             }
             guard let keeper else { throw Problem("Icon helper unavailable.") }
-            if keeper.mode == .active || keeper.mode == .starting { return "Icon helper already enabled." }
+            if keeper.mode == .starting { return "Icon helper already starting." }
+            if keeper.mode == .active {
+                if let session = try IconSession.load(keeper.file), keeper.needsMigration(session) {
+                    let bookmark = session.legacyFolder.flatMap { IconFileAccess.narrow($0, to: menu.file) } ?? session.bookmark
+                    try keeper.start(bookmark: bookmark)
+                }
+                return "Icon helper already enabled."
+            }
             let saved = savedIconAccess()
             defer { saved?.url.stopAccessingSecurityScopedResource() }
             let grant: URL?
@@ -622,6 +654,7 @@ struct Main {
                 guard NSWorkspace.shared.open(bundle) else { throw Problem("Couldn’t open BadgeFold.") }
                 return
             }
+            try launch.enterBundleIfNeeded()
             let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
             let blue = library.appendingPathComponent("Preferences/com.apple.universalaccess.plist")
             let cc = library.appendingPathComponent("Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist")
@@ -640,6 +673,11 @@ struct Main {
                                                          CFNotificationName(rawValue: name), nil, nil, true)
                 }, keeper: IconKeeper(library: library, directory: journal.deletingLastPathComponent()))
             switch launch {
+            case .bundledWorker:
+                // A bundled launch agent has static arguments. Only a saved
+                // opt-in may supply the session, even if macOS relaunches it.
+                guard let keeper = tool.keeper, let session = try IconSession.load(keeper.file) else { return }
+                IconMonitor(tool: tool, id: session.id).run()
             case .worker(let id):
                 // Creating NSApplication here registers the worker as the app
                 // to reopen. Finder must launch the settings window separately.
