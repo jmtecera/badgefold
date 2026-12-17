@@ -36,9 +36,9 @@ brew trust --formula jmtecera/tools/badgefold
 brew install badgefold
 ```
 
-Run **`badgefold`** for the terminal menu. Version 0.5.2 adds **`badgefold --gui`** for the Mac window. To update later, run `brew upgrade badgefold`.
+Run **`badgefold`** for the terminal menu or **`badgefold --gui`** for the Mac window. To update later, run `brew upgrade badgefold`.
 
-If Homebrew still offers an older version, [build from source](CONTRIBUTING.md#development) to try the window. Source builds need Apple's Command Line Tools.
+If you already use **Reapply after unlock**, run `badgefold icon keep` once after upgrading to refresh [BadgeFold.app in Login Items](docs/guide.md#keep-the-small-icon-hidden). This keeps your saved settings.
 
 ## Terminal menu (TUI)
 
