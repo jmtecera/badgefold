@@ -54,6 +54,26 @@ struct Preference {
     let domain: String
     let key: String
 
+    // cfprefsd can coalesce background writes for ten seconds. Refreshing
+    // the menu extra can take two independent writes, then a final read.
+    static let saveTimeout: TimeInterval = 15
+    static let changeTimeout = 2 * saveTimeout + 4
+    static let startupTimeout = changeTimeout + 6
+
+    static func waitForSave(now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                            sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
+                            matches: () -> Bool) -> Bool {
+        let deadline = now() + saveTimeout
+        var delay = 0.05
+        while !matches() {
+            let remaining = deadline - now()
+            guard remaining > 0 else { return false }
+            sleep(min(delay, remaining))
+            delay = min(0.25, delay * 2)
+        }
+        return true
+    }
+
     func read() throws -> Dict {
         if key == trackedKey && (!IconFileAccess.isRegularFile(file) || access(file.path, R_OK) != 0) {
             throw Problem("Control Center file access is unavailable.", code: 77)
@@ -78,10 +98,10 @@ struct Preference {
         let synchronized = CFPreferencesSynchronize(id, user, host)
         // The service can report a failed sync before an asynchronous save lands.
         // Wait for the actual key, even if the service reported a failure.
-        for _ in 0..<40 {
-            if let fields = try? read(), fields[key] as? NSObject == new { return }
-            Thread.sleep(forTimeInterval: 0.075)
-        }
+        if Self.waitForSave(matches: {
+            guard let fields = try? read() else { return false }
+            return fields[key] as? NSObject == new
+        }) { return }
         if !synchronized {
             throw Problem("macOS declined the change. Run badgefold status before trying again.")
         }
@@ -307,7 +327,7 @@ struct BadgeFold {
         defer { close(lock) }
         // Foreground undo must be able to follow an in-flight helper update.
         // The helper itself backs off instead of blocking the run loop.
-        let deadline = ProcessInfo.processInfo.systemUptime + (wait ? 4 : 0)
+        let deadline = ProcessInfo.processInfo.systemUptime + (wait ? Preference.changeTimeout : 0)
         while flock(lock, LOCK_EX | LOCK_NB) != 0 {
             guard errno == EWOULDBLOCK, ProcessInfo.processInfo.systemUptime < deadline else {
                 throw Problem("BadgeFold is busy. Try again.", code: 75)
@@ -323,7 +343,8 @@ struct BadgeFold {
         let result = try locked(wait: keeper != nil) { try execute(command) }
         guard command.action == .iconKeep else { return result }
         // Wait outside the lock for the helper to verify its own access.
-        for _ in 0..<60 {
+        let deadline = ProcessInfo.processInfo.systemUptime + Preference.startupTimeout
+        repeat {
             switch iconMode {
             case .active:
                 try locked(wait: true) { try keeper?.finishMigration() }
@@ -334,7 +355,7 @@ struct BadgeFold {
             case .failed: throw Problem("Helper couldn’t update Control Center. Retry Keep.")
             case .off: throw Problem("Keep mode was stopped.")
             }
-        }
+        } while ProcessInfo.processInfo.systemUptime < deadline
         throw Problem("Helper not ready. Check badgefold status.")
     }
 
