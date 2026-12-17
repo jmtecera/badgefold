@@ -32,5 +32,7 @@ uninstall:
 	@test ! -L "$(BIN)" || { echo "Refusing to remove a symlink. Use its package manager to remove it."; exit 1; }
 	rm -f "$(BIN)"
 
-test-terminal: .build/badgefold
-	python3 Tests/Terminal.py .build/badgefold
+test-terminal:
+	mkdir -p .build
+	$(SWIFTC) -D TESTING $(SOURCES) Tests/TerminalHarness.swift -o .build/terminal-test
+	python3 Tests/Terminal.py .build/terminal-test
