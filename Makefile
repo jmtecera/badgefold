@@ -6,7 +6,7 @@ PREFIX ?= $(HOME)/.local
 .PHONY: all test test-picker test-terminal test-ui install uninstall archive bundle release
 all: .build/badgefold
 
-.build/badgefold: $(SOURCES) Sources/Info.plist docs/assets/badgefold.png scripts/package-app.sh Makefile
+.build/badgefold: $(SOURCES) Sources/com.github.jmtecera.badgefold.reapply.plist Sources/Info.plist docs/assets/badgefold.png scripts/package-app.sh Makefile
 	mkdir -p .build
 	$(SWIFTC) -O $(SOURCES) -o .build/badgefold-bin
 	sh scripts/package-app.sh build

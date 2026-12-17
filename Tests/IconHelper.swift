@@ -1,5 +1,57 @@
 import Foundation
 
+// Run the fixture outside the signed app so tests never register a real login item.
+private struct FixtureLoginItem {
+    let label: String
+    let plist: URL
+    let executable: URL
+    var domain: String { "gui/\(getuid())" }
+
+    private func launchctl(_ args: [String]) throws -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
+
+    func register(_: UUID) throws {
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: executable.path) else { throw Problem("Install BadgeFold before enabling the helper.") }
+        try fm.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let source = URL(fileURLWithPath: "Sources").appendingPathComponent(IconLoginItem.plistName)
+        guard var job = try unpack(Data(contentsOf: source)) as? Dict else { throw Problem("Invalid agent") }
+        job["Label"] = label
+        job.removeValue(forKey: "BundleProgram")
+        job["ProgramArguments"] = [executable.path, "icon", "watch"]
+        let bytes = try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
+        try bytes.write(to: plist, options: .withoutOverwriting)
+        do {
+            guard try launchctl(["bootstrap", domain, plist.path]) else {
+                throw Problem("Couldn’t start BadgeFold. Check Login Items & Extensions.")
+            }
+        } catch {
+            try? fm.removeItem(at: plist)
+            throw error
+        }
+    }
+
+    func unregister() throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: plist.path) {
+            try fm.removeItem(at: plist)
+        }
+        if try launchctl(["print", "\(domain)/\(label)"]) {
+            guard try launchctl(["bootout", "\(domain)/\(label)"]) else {
+                throw Problem("Keep mode is off. Couldn’t unload the login item.")
+            }
+        }
+    }
+}
+
 // End-to-end test with a single transient launchd job and a synthetic plist.
 // Keep the job and its input in an isolated test directory, never LaunchAgents.
 @main
@@ -25,15 +77,16 @@ struct IconHelperTest {
         let menu = Preference(file: file, domain: file.deletingPathExtension().path, key: trackedKey)
         let state = base.appendingPathComponent("icon-keep.json")
         let journal = base.appendingPathComponent("restore.json")
-        let item = IconLoginItem(label: "com.github.jmtecera.\(base.lastPathComponent)",
+        let item = FixtureLoginItem(label: "com.github.jmtecera.\(base.lastPathComponent)",
                                  plist: base.appendingPathComponent("test.plist"), executable: executable)
         let keeper = IconKeeper(file: state, install: item.register, uninstall: item.unregister)
         let tool = BadgeFold(activity: menu, menu: menu, journal: journal,
             authorize: { _, _ in throw Problem("Unexpected picker") },
             refresh: { fatalError("Unexpected activity change") }, keeper: keeper)
-        if CommandLine.arguments.count == 4, let id = UUID(uuidString: CommandLine.arguments[3]) {
-            guard tool.hasSavedIconAccess else { exit(0) }
-            IconMonitor(tool: tool, id: id).run()
+        if CommandLine.arguments.count > 1 {
+            guard case .bundledWorker = try Launch(Array(CommandLine.arguments.dropFirst()), fromFinder: true),
+                  let current = try IconSession.load(state), tool.hasSavedIconAccess else { exit(1) }
+            IconMonitor(tool: tool, id: current.id).run()
             return
         }
 

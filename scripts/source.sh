@@ -11,7 +11,7 @@ name="badgefold-$version"
 mkdir -p dist
 work=$(mktemp -d "$root/dist/.source.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-for file in LICENSE Makefile Sources/*.swift Sources/Info.plist Tests/*.swift Tests/Terminal.py \
+for file in LICENSE Makefile Sources/*.swift Sources/com.github.jmtecera.badgefold.reapply.plist Sources/Info.plist Tests/*.swift Tests/Terminal.py \
   scripts/package-app.sh docs/assets/badgefold.png; do
     test -f "$file" && test ! -L "$file" || exit 1
     dest="$work/$name/$file"
