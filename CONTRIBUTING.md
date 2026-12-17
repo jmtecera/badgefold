@@ -10,6 +10,7 @@ On an Apple silicon Mac with macOS 27.3 or later, install Apple's Command Line T
 make
 make test
 make test-terminal
+make test-stable
 make test-ui
 .build/badgefold --tui
 .build/badgefold --gui
@@ -19,7 +20,9 @@ Use `make install` for the native window in `~/Applications/BadgeFold.app` and a
 
 The test suites use temporary settings. The terminal suite uses Python 3 and a pseudoterminal to check navigation, resizing, terminal cleanup and launch options. The GUI suite checks the window size, helper status, access reviews, cancellation and switch changes. It needs a desktop session. Run `make test-picker` explicitly to verify file preselection in a logged-in desktop session. It opens two dialogs on temporary items and cancels them.
 
-For a local integration check, run `make test-helper` in a logged-in macOS session. This loads a temporary user job against a synthetic preferences file, restarts it, simulates a settings reset and unloads it. It never installs a login item in your Library or changes Control Center.
+`make test-stable` checks the signed helper against a disposable Homebrew Cellar and support directory. It covers upgrade, cleanup, reinstallation, tampered files and removal without registering a login item. For a live process check, `make test-helper` loads and unloads a temporary job against synthetic preferences in a logged-in macOS session.
+
+The build signs the embedded `BadgeFold Helper.app` in `BadgeFold.app/Contents/Helpers/` before signing the main app. The helper has its own version in `Helper/Info.plist` and `HelperStore.revision`. Update both when changing the helper. Keep its installation path and launch agent label (`com.github.jmtecera.badgefold.helper.reapply`) stable. The per-user directory contains `helper-session.json` for the opt-in and `helper.sha256` for verification. Keep these files private.
 
 Keep the terminal menu as the interactive default and the Eclipse window available through `--gui` and Finder. Check that each interface reflects changes from the other after a refresh. Keep the blue count separate from the small icon and its optional login helper.
 
@@ -33,7 +36,7 @@ Use an Apple silicon Mac running macOS 27, with Homebrew 7, Python 3 and Swift i
 - `make archive` creates `dist/badgefold.zip`, a separate snapshot of the complete project for review. It includes the workflow and formula.
 - `make bundle` optionally exports Git history from a clean, committed main branch. Only share it if the entire history is intended for publication.
 
-For a release, the formula's source ZIP contains the Makefile, Swift sources, license, app metadata, icon, packaging script and tests. It excludes the formula so the source digest is independent of the bottle digest. The release script preloads these exact assets in a private download cache. It builds with `brew install --build-bottle`, tests the build, runs `brew bottle`, then uninstalls and reinstalls by short name. It checks that Homebrew actually poured the bottle, runs the formula tests and checks the local code signature. The signature check does not constitute Apple notarization.
+The formula's source ZIP includes both apps’ metadata and the helper's launch agent. It excludes the formula to keep the source digest independent of the bottle digest. The release script builds and tests the formula, creates the bottle, then reinstalls it by short name. It checks that Homebrew poured the bottle and verifies both app signatures. This check does not constitute Apple notarization.
 
 ## Publishing a release
 

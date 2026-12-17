@@ -38,7 +38,9 @@ brew install badgefold
 
 Run **`badgefold`** for the terminal menu or **`badgefold --gui`** for the Mac window. To update later, run `brew upgrade badgefold`.
 
-If you already use **Reapply after unlock**, run `badgefold icon keep` once after upgrading to refresh [BadgeFold.app in Login Items](docs/guide.md#keep-the-small-icon-hidden). This keeps your saved settings.
+**Upgrading from 0.5.3 or earlier?** If you had **Reapply after unlock** enabled, run `badgefold icon keep` once after upgrading, then check `badgefold status` for `Keep icon hidden: active`. Otherwise, no setup is needed.
+
+Starting with 0.6.0, the [optional helper](docs/guide.md#keep-the-small-icon-hidden) runs from a fixed location in your Library so Homebrew can clean up older versions without removing it. **Run `badgefold icon stop` before `brew uninstall badgefold`.** [Already uninstalled?](docs/guide.md#uninstall)
 
 ## Terminal menu (TUI)
 
