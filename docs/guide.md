@@ -56,7 +56,9 @@ The optional helper starts at login and reapplies the small icon setting when yo
 
 **Hiding the icon makes app control less visible.** Apps keep their permissions. Choose **Keep icon hidden** in the terminal menu, turn on **Reapply after unlock** in the window or run `badgefold icon keep` to use existing access. If you previously used `badgefold icon hide`, BadgeFold keeps the original undo record.
 
-The login item runs the installed BadgeFold executable in your user session. macOS may display a background-item notification. You can review it in System Settings → General → Login Items & Extensions.
+The login helper is part of BadgeFold.app. Look for the Eclipse icon under **System Settings → General → Login Items → Background App Activity**. macOS may show a notification when you enable it.
+
+If you already use the helper, run `badgefold icon keep` once after upgrading. This registers the updated app and keeps your saved settings. When upgrading from 0.5.2 or earlier, the old generic `badgefold` row may take a moment to disappear. Use `badgefold status` to confirm the helper is active.
 
 Run `badgefold status` to check the saved request and helper state. BadgeFold cannot see whether the icon is on screen.
 
