@@ -7,9 +7,10 @@ mkdir -p dist
 stage=$(mktemp -d "$root/dist/.stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 for f in .gitignore .github/actionlint.yaml .github/workflows/bottle.yml \
-  README.md LICENSE CONTRIBUTING.md Makefile Sources/*.swift Tests/*.swift Tests/Terminal.py \
+  README.md LICENSE CONTRIBUTING.md Makefile Sources/*.swift Sources/Info.plist Tests/*.swift Tests/Terminal.py \
   Formula/badgefold.rb scripts/archive.sh scripts/bundle.sh scripts/source.sh scripts/release.sh \
-  docs/guide.md docs/assets/badgefold.png docs/assets/badgefold.svg docs/assets/menu-bar.svg; do
+  scripts/package-app.sh docs/guide.md docs/assets/badgefold.png docs/assets/badgefold.svg \
+  docs/assets/menu-bar.svg docs/assets/terminal.png docs/assets/window.png; do
     test -f "$f" && test ! -L "$f" || { echo "Missing or unexpected file: $f" >&2; exit 1; }
     mkdir -p "$stage/badgefold/$(dirname "$f")"
     cp "$f" "$stage/badgefold/$f"

@@ -4,7 +4,7 @@
 
 ## Installation
 
-Use the [Homebrew instructions](../README.md#homebrew) with Homebrew 7 or later. The tap hosts an Apple silicon bottle for macOS 27. Homebrew checks the download against the SHA-256 value in the formula. A bottle is a Homebrew package and carries no Apple notarization guarantee.
+Use the [Homebrew instructions](../README.md#homebrew) with Homebrew 7 or later. Homebrew checks the download against the SHA-256 value in the formula. A bottle is a prebuilt Homebrew package and carries no Apple notarization guarantee.
 
 Look for `Pouring badgefold-…bottle.tar.gz` during installation. If Homebrew proposes a source build and you want to avoid installing developer tools, cancel and check for a matching release. Building from source requires Apple's Command Line Tools.
 
@@ -12,50 +12,91 @@ Look for `Pouring badgefold-…bottle.tar.gz` during installation. If Homebrew p
 
 Run `type -a badgefold` and `brew list --versions badgefold` to identify older copies. If you installed the earlier local formula, uninstall it with `brew uninstall local/badgefold/badgefold` before installing the new formula. If you installed the old cask, use `brew uninstall --cask badgefold`. Remove a previous per-user copy from `~/.local/bin` only after confirming which version you want to keep. Upgrades use the same undo record.
 
-## Terminal controls
+## Terminal menu (TUI)
 
-Type `badgefold` in an interactive terminal. Use **↑ ↓** or **K J** to move, **Return** to open a choice and **Esc** to go back. **R** reloads the current preferences. **Q** quits.
+Run `badgefold` in an interactive terminal. The explicit `badgefold --tui` option requires a terminal and returns exit code **64** if the input or output is piped.
 
-- **Hide count** mutes the System & App Protection Override Live Activity for the apps listed by macOS. If they're already muted, **Refresh count** asks macOS to reread that setting.
-- **Hide both** handles the count first, then the small icon. Review each change separately. If you stop after the first step, that change remains in place. When the count is already muted, the menu offers the small icon separately.
-- **Choose apps** lets you mark individual apps with **Space**. Press **Return** to review. Already muted apps are read-only in this list.
-- **Undo** appears when BadgeFold has a restore record. Choose the count, the icon or both. If changes predate the record, use the macOS settings below.
+Use **↑ ↓** or **J** and **K** to move, **Return** to select, **Esc** to go back, **R** to reload and **Q** to quit. Set `NO_COLOR=1` for plain text.
+
+- **Choose apps** lets you mark apps with **Space** and review them with **Return**. When all are muted, **View apps** shows the list.
+- **Hide both** reviews the count and the small icon separately. If an approval is needed, press **P** to open the macOS file dialog. **Esc** cancels the remaining steps. **Undo** can restore completed changes.
+- **Keep icon hidden** controls the [login helper](#keep-the-small-icon-hidden). When active, choose **Stop only** to keep the last setting or **Stop & restore icon** to restore the original setting.
+
+## Optional Mac window (GUI)
+
+Run `badgefold --gui` to open the three switches. If you used `make install`, you can also open `~/Applications/BadgeFold.app` in Finder. The **BadgeFold** menu includes **Refresh** (⌘R), **Restore Count Settings…** and **About BadgeFold**.
+
+- **Hide blue count** mutes the System & App Protection Override Live Activity for the apps currently listed by macOS. A new app can bring the count back. Use the [shell commands](#shell-commands) to select individual apps.
+- **Hide small icon** changes the fallback icon setting once for all apps. The switch represents the saved request. macOS may recreate the icon after unlock. Turning it off also stops the helper.
+- **Reapply after unlock** enables the optional [login helper](#keep-the-small-icon-hidden) for the small icon only. Turning it off stops the helper and forgets its saved access. The last icon setting stays in place.
+
+The window, terminal menu and shell commands share settings and undo history. Closing either interface leaves an enabled helper running. Press **⌘R** in the window or **R** in the terminal menu to see changes made elsewhere.
 
 ## Shell commands
 
 | Command | Result |
 | --- | --- |
-| `badgefold status` | List apps, their IDs and the saved preferences. |
+| `badgefold status` | List apps, their IDs, saved preferences and the helper's status. |
 | `badgefold hide` | Mute the count for current apps, or refresh an already muted count. |
+| `badgefold show APP_ID` | Re-enable the count for the named app, even when it was already muted before BadgeFold. |
 | `badgefold hide APP_ID` | Mute one app. Separate multiple IDs with spaces. |
-| `badgefold icon hide` | Ask Control Center to hide the small icon for all apps. |
+| `badgefold icon hide` | Hide the small icon once for all apps. This does not enable the helper. |
+| `badgefold icon keep --dry-run` | Check existing access without opening a dialog, starting the helper or changing settings. |
+| `badgefold icon keep` | Start the login helper with existing access. The helper confirms access independently. |
+| `badgefold icon keep --prompt` | Allow a macOS dialog to approve the Control Center preferences file if needed. |
+| `badgefold icon stop` | Stop the helper and forget saved access without opening a dialog. Leave the last icon setting in place. |
 | `badgefold restore` | Undo recorded changes to the blue count. |
-| `badgefold icon restore` | Restore the previous small icon preference. |
+| `badgefold icon restore` | Disable the helper, forget saved access and restore the original icon setting. |
 
-Add `--dry-run` to preview a change without writing preferences, refreshing the menu bar or opening a dialog. With pipes or a basic terminal, `badgefold` alone prints status. Set `NO_COLOR=1` to use the menu without color.
+Add `--dry-run` to preview a change without writing preferences, refreshing the menu bar or opening a dialog. When piped, `badgefold` alone prints read-only status. The commands in the table run without opening either interface.
+
+## Keep the small icon hidden
+
+The optional helper starts at login and reapplies the small icon setting when your Mac wakes or unlocks. This affects the small icon for **all apps**. Your blue count choices stay separate.
+
+**Hiding the icon makes app control less visible.** Apps keep their permissions. Choose **Keep icon hidden** in the terminal menu, turn on **Reapply after unlock** in the window or run `badgefold icon keep` to use existing access. If you previously used `badgefold icon hide`, BadgeFold keeps the original undo record.
+
+The login item runs the installed BadgeFold executable in your user session. macOS may display a background-item notification. You can review it in System Settings → General → Login Items & Extensions.
+
+Run `badgefold status` to check the saved request and helper state. BadgeFold cannot see whether the icon is on screen.
+
+| Status | What it means |
+| --- | --- |
+| Requested | BadgeFold recorded a request to hide the icon. This alone does not confirm that the helper is running. |
+| Starting | Waiting for the helper to check its access and apply the setting. |
+| Failed | The helper could not verify the setting. It can retry transient errors. |
+| Active | The helper is running. The icon can still appear briefly while macOS rebuilds the menu bar. |
+| Needs access | The helper paused. Choose **Renew access** or run `badgefold icon keep --prompt` to approve the Control Center file again. |
+| Paused | The helper is not enforcing the setting. Check the status message and your Mac's Login Items settings before enabling it again. |
+
+To turn it off and undo the icon change, run `badgefold icon restore`. If access has expired, retry with `badgefold icon restore --prompt`. To stop without changing the last saved setting, run `badgefold icon stop`. This needs no approval and keeps the undo record for later.
 
 ## Permissions
 
-If an operation needs access, **P** opens the native file dialog for that step. Check the selected item and click **Allow** to apply the change, or cancel. **Return** never opens a file dialog. With existing access, **Return** applies the reviewed change directly.
+Opening BadgeFold does not request special access. For a change that needs permission, press **P** on the terminal review screen or choose **Review File…** in the window to open the macOS dialog. Check the preselected file and click **Allow** or **Cancel**. BadgeFold never asks for a folder, Full Disk Access, Accessibility control or Screen Recording.
 
 In scripts, protected changes without access return exit code **77**. To allow a dialog for one command, run, for example, `badgefold hide --prompt`. Cancelling the dialog returns **130**. Only use `--prompt` with a local desktop session.
 
 | Setting | Item requested if necessary |
 | --- | --- |
-| Blue count | `~/Library/Preferences/com.apple.universalaccess.plist` |
-| Small icon | `~/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences` |
+| Hide blue count | `~/Library/Preferences/com.apple.universalaccess.plist` |
+| Hide small icon and Reapply after unlock | `~/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist` |
 
-BadgeFold does not save access bookmarks. It only changes the per-app Live Activity opt-outs or the icon's entry in Control Center. It needs no administrator password, Full Disk Access, screen capture or Accessibility control.
+One-time changes do not save access. **Reapply after unlock** can save a security-scoped bookmark for the Control Center file so the helper can use it again. Both `icon stop` and `icon restore` forget the bookmark.
+
+If you approved a folder in an earlier version, BadgeFold tries to narrow that approval to the file. It also tries to refresh the bookmark if macOS replaces the file. If either step fails, the helper pauses without opening a dialog. Choose **Renew access** to approve the file. BadgeFold never falls back to asking for the folder.
 
 ## If the badge stays visible
 
 - **The count came back.** An app marked Enabled can trigger the count for all active apps, including ones marked Muted. Review new apps or refresh if all are muted.
-- **The icon came back.** Try `badgefold icon hide` again. This setting is experimental. BadgeFold verifies the saved preference, not the icon's visibility.
+- **The icon came back.** The one-time setting can reset after login. For ongoing use, [enable the helper](#keep-the-small-icon-hidden). If it is already enabled, check `badgefold status`. The setting is experimental and the icon may briefly reappear.
 - **macOS declined the change.** Go to System Settings → Privacy & Security → System & App Protection Override. Click ⓘ beside the app and change **Live Activity**. Apple's menu bar preferences are undocumented and may change across updates.
 - **The terminal shows a different version.** Run `type -a badgefold` and `badgefold --version`. An older Homebrew install and a per-user install can coexist. The first one on PATH wins.
 
 ## Uninstall
 
-**Restore first.** Use **Undo** or the two restore commands. Keep `~/Library/Application Support/BadgeFold/restore.json` until then. It records only the app IDs BadgeFold added to the opt-out list and the original icon setting. If you change the same setting separately, BadgeFold can't distinguish that edit from its own.
+**Stop the helper before removing the executable.** Run `badgefold icon restore` to restore the previous icon setting, or `badgefold icon stop` to leave the current setting in place. Run `badgefold restore` separately to undo the blue count changes.
+
+Keep `~/Library/Application Support/BadgeFold/restore.json` until you've restored your settings. It records the app IDs BadgeFold added to the opt-out list and the original icon setting. If you change the same setting separately, BadgeFold can't distinguish that edit from its own.
 
 For Homebrew, run `brew uninstall badgefold`. To remove the tap as well, run `brew untap jmtecera/tools` if you have no other packages from it. If you used `make install` from source, run `make uninstall` in the source folder instead.

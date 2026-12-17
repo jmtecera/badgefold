@@ -1,6 +1,6 @@
 # Contributing to BadgeFold
 
-For bug reports, include your macOS build, terminal, BadgeFold version, keys or command used, and what stayed visible. Redact personal paths and app names. Keep preference files and the undo record private.
+For bug reports, include your macOS build, BadgeFold version, switch or command used, and what stayed visible. Redact personal paths and app names. Keep preference files and the undo record private.
 
 ## Development
 
@@ -10,14 +10,20 @@ On an Apple silicon Mac with macOS 27.3 or later, install Apple's Command Line T
 make
 make test
 make test-terminal
-.build/badgefold
+make test-ui
+.build/badgefold --tui
+.build/badgefold --gui
 ```
 
-Use `make install` for a per-user copy in `~/.local/bin` and `make uninstall` to remove it. If you already use the Homebrew formula, run `./.build/badgefold` directly instead to avoid shadowing it.
+Use `make install` for the native window in `~/Applications/BadgeFold.app` and a link in `~/.local/bin`. Turn off **Reapply after unlock** before running `make uninstall`. If you use the Homebrew formula, run the build directly to avoid shadowing it.
 
-Both test suites use temporary settings. The terminal suite needs Python 3 and checks keyboard navigation, resizing, color, interrupts and terminal cleanup. Run `make test-picker` explicitly to verify file preselection in a logged-in desktop session. It opens two dialogs on temporary items and cancels them.
+The test suites use temporary settings. The terminal suite uses Python 3 and a pseudoterminal to check navigation, resizing, terminal cleanup and launch options. The GUI suite checks the window size, helper status, access reviews, cancellation and switch changes. It needs a desktop session. Run `make test-picker` explicitly to verify file preselection in a logged-in desktop session. It opens two dialogs on temporary items and cancels them.
 
-Keep the optional icon change separate from the count. Only **P** or `--prompt` may open a macOS picker. Update the [guide](docs/guide.md) for any new commands or keys.
+For a local integration check, run `make test-helper` in a logged-in macOS session. This loads a temporary user job against a synthetic preferences file, restarts it, simulates a settings reset and unloads it. It never installs a login item in your Library or changes Control Center.
+
+Keep the terminal menu as the interactive default and the Eclipse window available through `--gui` and Finder. Check that each interface reflects changes from the other after a refresh. Keep the blue count separate from the small icon and its optional login helper.
+
+Only **P** on a terminal review screen, an explicit confirmation in the window or `--prompt` may open a macOS picker. Scope every approval to one file. The helper may remember the Control Center file but must never request or monitor its parent folder. Cover bookmark renewal, migration from older folder approvals and loss of access. If access expires, pause and offer **Renew access**. Update the [guide](docs/guide.md) for any new commands or controls.
 
 ## Building a bottle
 
@@ -27,7 +33,7 @@ Use an Apple silicon Mac running macOS 27, with Homebrew 7, Python 3 and Swift i
 - `make archive` creates `dist/badgefold.zip`, a separate snapshot of the complete project for review. It includes the workflow and formula.
 - `make bundle` optionally exports Git history from a clean, committed main branch. Only share it if the entire history is intended for publication.
 
-For a release, the formula's source ZIP contains the Makefile, Swift sources, license and tests. It excludes the formula so the source digest is independent of the bottle digest. The release script preloads these exact assets in a private download cache. It builds with `brew install --build-bottle`, tests the build, runs `brew bottle`, then uninstalls and reinstalls by short name. It checks that Homebrew actually poured the bottle, runs the formula tests and checks the local code signature. The signature check does not constitute Apple notarization.
+For a release, the formula's source ZIP contains the Makefile, Swift sources, license, app metadata, icon, packaging script and tests. It excludes the formula so the source digest is independent of the bottle digest. The release script preloads these exact assets in a private download cache. It builds with `brew install --build-bottle`, tests the build, runs `brew bottle`, then uninstalls and reinstalls by short name. It checks that Homebrew actually poured the bottle, runs the formula tests and checks the local code signature. The signature check does not constitute Apple notarization.
 
 ## Publishing a release
 
