@@ -3,21 +3,22 @@ import CoreFoundation
 import Darwin
 import Foundation
 
-let version = "0.2.0"
+let version = "0.3.0"
 let usage = """
-badgefold \(version)  •  Menu bar activity display for macOS 27.3
+BadgeFold \(version)
 
-  badgefold                          Review apps, then choose what to hide or restore
-  badgefold status                   List current apps and saved display preferences
-  badgefold hide [APP_ID ...]        Hide the blue count for current apps or selected IDs
-  badgefold restore                  Undo only the app changes made by BadgeFold
-  badgefold icon hide                Separately hide the small fallback icon
-  badgefold icon restore             Undo the small icon change
-  badgefold --version                Print the version
+  badgefold                      Open the terminal menu
+  badgefold status               List apps and settings
+  badgefold hide [APP_ID ...]    Mute the blue count
+  badgefold restore              Undo count changes
+  badgefold icon hide            Hide the small icon
+  badgefold icon restore         Undo the icon change
 
-Use --dry-run with a command to preview changes. If macOS asks for access,
-the item is already selected. Hiding a badge does not revoke app permissions.
-New apps can bring back the count. Run badgefold again to review them.
+  --dry-run   Preview a change
+  --prompt    Allow a macOS file dialog if access is needed
+  --version   Print the version
+
+App permissions stay the same. New apps can bring back the count.
 """
 
 struct Problem: LocalizedError {
@@ -206,11 +207,13 @@ struct Command {
     enum Action { case status, hide, restore, iconHide, iconRestore, version, help }
     let action: Action
     let dry: Bool
+    let prompt: Bool
     var ids: [String] = []
 
     init(_ arguments: [String]) throws {
         dry = arguments.contains("--dry-run")
-        let args = arguments.filter { $0 != "--dry-run" }
+        prompt = arguments.contains("--prompt")
+        let args = arguments.filter { $0 != "--dry-run" && $0 != "--prompt" }
         switch args {
         case [], ["status"]: action = .status
         case ["--version"], ["-V"]: action = .version
@@ -225,6 +228,9 @@ struct Command {
             action = .hide
             ids = Array(args.dropFirst())
         }
+        if (dry || prompt) && ([.status, .version, .help].contains(action) || (dry && prompt)) {
+            throw Problem("Use --dry-run or --prompt with a change command.", code: 64)
+        }
     }
 }
 
@@ -234,39 +240,21 @@ struct BadgeFold {
     let journal: URL
     let authorize: (URL, Bool, String) throws -> URL?
     let refresh: () -> Void
+    var hasAccess: (URL) -> Bool = { access($0.path, R_OK | W_OK) == 0 }
 
-    // A bare command in a terminal offers a choice. Piped input and CI stay read-only.
-    func interactive(read: () -> String? = { readLine() }) throws {
-        try run(Command(["status"]))
-        let reviewed = try Activity(activity.read())
-        let pending = try reviewed.pending([])
-        let record = try Undo.load(journal)
-        let canUndo = !record.added.isEmpty || record.icon != nil
-        print()
-        print("  1   " + (pending.isEmpty ? "Refresh the blue count" : "Hide the blue count for these apps"))
-        print("  2   Hide the count and the small icon")
-        if canUndo { print("  3   Restore changes recorded by BadgeFold") }
-        print()
-        print("Hiding these indicators makes app control less visible. Access stays the same.")
-        print("Choose an option, or press Return to quit: ", terminator: "")
-        fflush(stdout)
-        let answer = read()?.trimmingCharacters(in: .whitespaces) ?? ""
-        switch answer {
-        case "", "q": return
-        case "1", "2":
-            // Limit the change to the list reviewed before the prompt.
-            if !reviewed.apps.isEmpty {
-                try run(Command(["hide"] + reviewed.apps.keys.sorted()))
-            } else { print("No apps are currently listed.") }
-            if answer == "2" { try run(Command(["icon", "hide"])) }
-        case "3" where canUndo:
-            if !record.added.isEmpty { try run(Command(["restore"])) }
-            if record.icon != nil { try run(Command(["icon", "restore"])) }
-        default: throw Problem("Unknown option. Run badgefold to try again.", code: 64)
+    // Only an explicit user request can reach AppKit. The CLI, the menu and
+    // scripted calls all pass through this same gate.
+    private func permission(for pref: Preference, command: Command, label: String) throws -> URL? {
+        guard !hasAccess(pref.file) else { return nil }
+        guard command.prompt else {
+            throw Problem("Access needed. Rerun with --prompt to open the macOS dialog.", code: 77)
         }
+        let folder = pref.key == trackedKey
+        return try authorize(folder ? pref.file.deletingLastPathComponent() : pref.file, folder, label)
     }
 
-    func run(_ command: Command) throws {
+    @discardableResult
+    func run(_ command: Command) throws -> String {
         // Serialize mutating commands, including their restore records. Re-reading
         // the preferences still matters since System Settings can edit them too.
         var lock: Int32 = -1
@@ -284,25 +272,25 @@ struct BadgeFold {
         defer { if lock >= 0 { close(lock) } }
         let undo = try Undo.load(journal)
         switch command.action {
-        case .version: print(version)
-        case .help: print(usage)
+        case .version: return version
+        case .help: return usage
         case .status:
             let current = try Activity(activity.read())
-            print("BadgeFold  \(version)   •   \(current.apps.count) apps reported by macOS")
+            var lines = ["BadgeFold  \(version)   ·   \(current.apps.count) apps"]
             for id in current.apps.keys.sorted() {
                 let status = current.hidden.contains(id) ? "Muted  " : "Enabled"
-                print("  \(status)  \(current.apps[id]!)  [\(id)]")
+                lines.append("  \(status)  \(current.apps[id]!)  [\(id)]")
             }
-            print("Live Activity preferences · \(undo.added.count) saved for undo")
-            print("Small icon · \(undo.icon == nil ? "unmanaged" : "hide requested") (visibility not checked)")
+            lines.append("Saved for undo: \(undo.added.count) apps   ·   Icon: \(undo.icon == nil ? "unmanaged" : "hide requested")")
+            return lines.joined(separator: "\n")
         case .hide, .restore:
-            try changeActivity(command, undo)
+            return try changeActivity(command, undo)
         case .iconHide, .iconRestore:
-            try changeIcon(command, undo)
+            return try changeIcon(command, undo)
         }
     }
 
-    private func changeActivity(_ command: Command, _ state: Undo) throws {
+    private func changeActivity(_ command: Command, _ state: Undo) throws -> String {
         var undo = state
         let hide = command.action == .hide
         let before = try Activity(activity.read())
@@ -310,24 +298,22 @@ struct BadgeFold {
         guard !ids.isEmpty else {
             if hide && !before.apps.isEmpty {
                 if !command.dry { refresh() }
-                print(command.dry ? "Would refresh the saved preferences." : "Already muted. Asked macOS to refresh the menu bar.")
-                if !Set(before.apps.keys).subtracting(before.hidden).isEmpty {
-                    print("Other apps can still trigger the blue count. Run badgefold status.")
-                }
-            } else {
-                print(hide ? "No apps are currently listed." : "No blue count changes to restore.")
+                return command.dry ? "Would refresh the menu bar." : "Refresh requested."
             }
-            return
+            return hide ? "No apps listed." : "No count changes to undo."
         }
-        print(hide ? "Disable Live Activity for these apps:" : "Restore Live Activity for these apps:")
-        for id in ids { print("  \(before.apps[id] ?? id)  [\(id)]") }
-        print("App control permissions stay the same. New apps may bring the count back.")
-        if command.dry { print("Dry run. No changes."); return }
-        let grant = try authorize(activity.file, false, hide ? "Hide Count" : "Restore Count")
+        if command.dry {
+            let names = ids.map { before.apps[$0] ?? $0 }.joined(separator: ", ")
+            return (hide ? "Would mute " : "Would restore ") + names
+        }
+        let grant = try permission(for: activity, command: command, label: hide ? "Hide Count" : "Restore Count")
         defer { grant?.stopAccessingSecurityScopedResource() }
         let now = try Activity(activity.read())
         guard before.original == now.original else {
-            throw Problem("Live Activity settings changed while the picker was open. Please retry.")
+            throw Problem("Settings changed. Please retry.")
+        }
+        if hide && !Set(ids).isSubset(of: now.apps.keys) {
+            throw Problem("The app list changed. Review it again.")
         }
         let next: NSArray?
         if hide {
@@ -358,26 +344,22 @@ struct BadgeFold {
             undo.removeEmptyList = false
             try undo.save(journal)
         }
-        print(hide ? "Saved and requested a menu bar refresh. Undo with badgefold restore." : "Restored the blue count settings.")
-        if hide, !Set(now.apps.keys).subtracting(now.hidden).subtracting(ids).isEmpty {
-            print("Another app can still trigger the count. See badgefold status.")
-        }
+        if !hide { return "Count settings restored." }
+        return Set(now.apps.keys).subtracting(now.hidden).subtracting(ids).isEmpty
+            ? "Count muted." : "Saved. Other apps can still trigger the count."
     }
 
-    private func changeIcon(_ command: Command, _ state: Undo) throws {
+    private func changeIcon(_ command: Command, _ state: Undo) throws -> String {
         var undo = state
         let hide = command.action == .iconHide
-        if !hide && undo.icon == nil { print("No small icon change to restore."); return }
-        print(hide ? "Hide the fallback indicator for all apps." : "Restore the fallback indicator setting.")
-        print("Only the System & App Protection Override entry in Control Center will be edited.")
-        if command.dry { print("Dry run. Control Center was not opened."); return }
-        let grant = try authorize(menu.file.deletingLastPathComponent(), true, hide ? "Hide Icon" : "Restore Icon")
+        if !hide && undo.icon == nil { return "No icon change to undo." }
+        if command.dry { return hide ? "Would hide the small icon for all apps." : "Would restore the small icon." }
+        let grant = try permission(for: menu, command: command, label: hide ? "Hide Icon" : "Restore Icon")
         defer { grant?.stopAccessingSecurityScopedResource() }
         var items = try MenuItems(menu.read())
         if hide && undo.icon == nil {
             if items.allowed == false {
-                print("The icon was already disabled outside BadgeFold. Leaving it alone.")
-                return
+                return "Icon already hidden in settings."
             }
             undo.icon = items.allowed != nil ? .allowed : (items.original == nil ? .missingKey : .missingEntry)
             try undo.save(journal)
@@ -406,7 +388,7 @@ struct BadgeFold {
                 }
                 throw error
             }
-            print("Saved the small icon preference. Run badgefold icon restore to undo.")
+            return "Icon preference saved."
         } else {
             if items.allowed == false || (items.allowed == nil && undo.icon == .allowed) { try set(true) }
             if undo.icon != .allowed && items.allowed != nil {
@@ -414,7 +396,7 @@ struct BadgeFold {
             }
             undo.icon = nil
             try undo.save(journal)
-            print("Restored the small icon setting.")
+            return "Icon preference restored."
         }
     }
 }
@@ -428,8 +410,8 @@ enum Consent {
         panel.title = "BadgeFold"
         panel.prompt = "Allow"
         panel.message = folder
-            ? "BadgeFold · \(action)\nAllow access to this Control Center Preferences folder for the small icon. This affects all apps. Click Allow without selecting anything else."
-            : "BadgeFold · \(action)\nAllow access to the selected preference file to update the blue count for the apps listed in Terminal. Click Allow to continue."
+            ? "BadgeFold · \(action)\nAllow this folder to change the small icon for all apps."
+            : "BadgeFold · \(action)\nAllow this file to update the blue count. App access stays the same."
         panel.canChooseDirectories = folder
         panel.canChooseFiles = !folder
         panel.canCreateDirectories = false
@@ -440,10 +422,6 @@ enum Consent {
     }
 
     static func authorize(_ target: URL, folder: Bool, action: String) throws -> URL? {
-        let required = folder ? target.appendingPathComponent("group.com.apple.controlcenter.plist") : target
-        if access(required.path, R_OK | W_OK) == 0 { return nil }
-        print("Click Allow in the macOS window. BadgeFold has selected the \(folder ? "folder" : "file") for you.")
-        fflush(stdout)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.activate()
@@ -481,10 +459,10 @@ struct Main {
                     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                                          CFNotificationName(rawValue: name), nil, nil, true)
                 })
-            if CommandLine.arguments.count == 1 && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1 {
-                try tool.interactive()
+            if CommandLine.arguments.count == 1 && Terminal.available {
+                try Terminal.run(tool)
             } else {
-                try tool.run(command)
+                print(try tool.run(command))
             }
         } catch {
             FileHandle.standardError.write(Data("badgefold: \(error.localizedDescription)\n".utf8))

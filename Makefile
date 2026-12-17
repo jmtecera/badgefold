@@ -1,22 +1,24 @@
-SWIFTC = xcrun swiftc -swift-version 5 -parse-as-library
+# The app gates preference access at runtime on macOS 27.3. Build on any 27.x host.
+SWIFTC = xcrun swiftc -target arm64-apple-macosx27.0 -swift-version 5 -parse-as-library
+SOURCES = $(wildcard Sources/*.swift)
 PREFIX ?= $(HOME)/.local
 BIN = $(PREFIX)/bin/badgefold
 
 .PHONY: all test test-picker install uninstall
 all: .build/badgefold
 
-.build/badgefold: Sources/badgefold.swift
+.build/badgefold: $(SOURCES) Makefile
 	mkdir -p .build
-	$(SWIFTC) -O $< -o $@
+	$(SWIFTC) -O $(SOURCES) -o $@
 
 test: .build/badgefold
-	$(SWIFTC) -D TESTING Sources/badgefold.swift Tests/Tests.swift -o .build/tests
+	$(SWIFTC) -D TESTING $(SOURCES) Tests/Tests.swift -o .build/tests
 	.build/tests
 	.build/badgefold --help
 
 test-picker:
 	mkdir -p .build
-	$(SWIFTC) -D TESTING Sources/badgefold.swift Tests/Picker.swift -o .build/picker
+	$(SWIFTC) -D TESTING $(SOURCES) Tests/Picker.swift -o .build/picker
 	.build/picker
 
 install: .build/badgefold

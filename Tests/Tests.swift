@@ -40,11 +40,36 @@ struct Tests {
             guard target.path == (folder ? root : live.file).path else { throw Problem("Bad picker target") }
             grants.append(target)
             return target
-        }, refresh: { refreshed += 1 })
-        func run(_ args: String...) throws { try tool.run(Command(args)) }
-        try tool.interactive(read: { "" })
-        try rejected("unknown menu choice") { try tool.interactive(read: { "z" }) }
-        try check("pressing Return never asks for permission", grants.isEmpty && refreshed == 0)
+        }, refresh: { refreshed += 1 }, hasAccess: { _ in false })
+        func run(_ args: String...) throws {
+            let prompt = args.contains("--dry-run") ? [] : ["--prompt"]
+            try tool.run(Command(args + prompt))
+        }
+        func press(_ keys: [Key], _ ui: inout Menu) throws {
+            for key in keys { _ = try ui.handle(key) }
+        }
+        var ui = try Menu(tool)
+        let plain = Screen(columns: 70, lines: 24, color: false)
+        let home = plain.render(ui)
+        try check("home hides IDs and app names", home.contains("BadgeFold") && !home.contains("org.sample") && !home.contains("One"))
+        try check("small terminal offers a safe escape", Screen(columns: 20, lines: 6, color: false).render(ui).contains("Resize"))
+        try check("no color option", !home.contains("\u{1b}[38;5"))
+        try check("control characters in labels are inert", !Screen.fit("abc\u{1b}]foo",width: 10).contains("\u{1b}"))
+        try press([.up], &ui)
+        try check("selection wraps", ui.cursor == ui.rows.count - 1)
+        try press([.down, .enter, .enter], &ui)
+        try check("Return cannot open a permission dialog", ui.page == .review && grants.isEmpty && refreshed == 0)
+        try check("review identifies the explicit permission key", plain.render(ui).contains("p Open permission dialog"))
+        try press([.back, .prompt], &ui)
+        try check("cancel and stray P leave settings alone", ui.page == .home && grants.isEmpty)
+        try check("quit leaves the TUI", try !ui.handle(.quit))
+        try rejected("default CLI refuses protected changes") { try tool.run(Command(["hide"])) }
+        try rejected("CLI icon command never prompts by default") { try tool.run(Command(["icon", "hide"])) }
+        try rejected("invalid prompt combination") { _ = try Command(["--dry-run","--prompt","hide"]) }
+        try check("CLI didn't show a dialog", grants.isEmpty)
+        try press([.down, .down, .enter, .space, .enter], &ui)
+        try check("review just the marked app", ui.steps.first?.args == ["hide","org.sample.one"])
+        try press([.back], &ui)
         try run("hide", "--dry-run")
         try run("icon", "hide", "--dry-run")
         try run("restore")
@@ -57,7 +82,7 @@ struct Tests {
         try check("dry run and cancellation leave no trace", grants.isEmpty && !FileManager.default.fileExists(atPath: journal.path))
         try run("hide", "org.sample.one")
         try check("hide selected app", try Activity(live.read()).hidden == ["org.sample.one"])
-        try tool.interactive(read: { "1" })
+        try press([.reload, .enter, .prompt], &ui)
         try run("hide", "--dry-run")
         try check("no refresh in preview", refreshed == 2)
         try run("hide")
@@ -66,9 +91,13 @@ struct Tests {
         try run("restore")
         try check("restore removes originally absent key", try (live.read() as NSDictionary).isEqual(to: original) && refreshed == 4)
         try live.write(from: nil, to: ["prior"] as NSArray)
-        try tool.interactive(read: { "2" })
+        try press([.reload, .down, .enter, .prompt], &ui)
+        try check("separate consent for the second setting", ui.steps.count == 1 && ui.steps.first?.args == ["icon","hide"] && grants.last == live.file)
+        try press([.enter], &ui)
+        try check("Enter still cannot open the second panel", grants.last == live.file)
+        try press([.prompt], &ui)
         try check("hide both from the menu", try MenuItems(menu.read()).allowed == false && grants.last?.path == root.path)
-        try tool.interactive(read: { "3" })
+        try press([.up, .enter, .up, .enter, .prompt, .prompt], &ui)
         try check("restore both from the menu", try MenuItems(menu.read()).allowed == nil && Activity(live.read()).hidden == ["prior"])
         try run("hide")
         let previous = try Activity(live.read()).hidden
@@ -105,6 +134,16 @@ struct Tests {
         try menu.write(from: menu.read()[trackedKey] as? NSData, to: disabled as NSData)
         try run("icon", "hide")
         try run("icon", "restore")
+        let previousGrants = grants.count
+        var trusted = tool
+        trusted.hasAccess = { _ in true }
+        var direct = try Menu(trusted)
+        try press([.enter, .prompt], &direct)
+        try check("explicit review even with prior access", direct.page == .review && grants.count == previousGrants)
+        try press([.enter], &direct)
+        try check("prior access skips permission windows", direct.page == .home && grants.count == previousGrants && direct.readOnlyList)
+        try trusted.run(Command(["restore"]))
+        try check("undo does not require a dialog when authorized", grants.count == previousGrants && (try Activity(live.read()).hidden) == ["prior","later"])
         try check("external icon opt-out remains unmanaged", try MenuItems(menu.read()).allowed == false && Undo.load(journal).icon == nil)
     }
 }
