@@ -49,7 +49,7 @@ git -C "$tapdir" remote add origin "https://github.com/$repo.git"
 recipe="$tapdir/Formula/badgefold.rb"
 cat > "$recipe" <<RUBY
 class Badgefold < Formula
-  desc "Control the macOS menu bar activity badge from Terminal"
+  desc "Manage the macOS menu bar app control indicator"
   homepage "https://github.com/$repo"
   url "$base/$source"
   sha256 "$source_sha"
@@ -60,7 +60,8 @@ class Badgefold < Formula
 
   def install
     system "make"
-    bin.install ".build/badgefold"
+    libexec.install ".build/BadgeFold.app"
+    bin.install_symlink libexec/"BadgeFold.app/Contents/MacOS/badgefold"
   end
 
   test do
@@ -118,7 +119,7 @@ receipt="$prefix/Cellar/badgefold/$version/INSTALL_RECEIPT.json"
 [[ $(plutil -extract poured_from_bottle raw "$receipt") == true ]]
 brew test "$formula"
 [[ $("$prefix/bin/badgefold" --version) == "$version" ]]
-codesign --verify --strict "$prefix/bin/badgefold"
+codesign --verify --strict "$prefix/Cellar/badgefold/$version/libexec/BadgeFold.app"
 echo "PASS brew installed BadgeFold $version from the bottle"
 
 cp "$recipe" "$work/stage/Formula/badgefold.rb"
