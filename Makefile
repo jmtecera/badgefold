@@ -4,7 +4,7 @@ SOURCES = $(wildcard Sources/*.swift)
 PREFIX ?= $(HOME)/.local
 BIN = $(PREFIX)/bin/badgefold
 
-.PHONY: all test test-picker test-terminal install uninstall
+.PHONY: all test test-picker test-terminal install uninstall release
 all: .build/badgefold
 
 .build/badgefold: $(SOURCES) Makefile
@@ -36,3 +36,6 @@ test-terminal:
 	mkdir -p .build
 	$(SWIFTC) -D TESTING $(SOURCES) Tests/TerminalHarness.swift -o .build/terminal-test
 	python3 Tests/Terminal.py .build/terminal-test
+
+release: test test-terminal
+	bash scripts/release.sh
