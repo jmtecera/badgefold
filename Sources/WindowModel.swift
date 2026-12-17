@@ -123,14 +123,14 @@ final class WindowModel: ObservableObject {
     func keep() {
         guard review == nil && problem == nil && busy == nil else { return }
         request(["icon", "keep"], .keep, title: "Reapply after unlock?",
-                message: "BadgeFold will start a helper at login to hide the small icon after unlock.", confirm: true)
+                message: "BadgeFold will install a login helper in your Library to hide the small icon after unlock.", confirm: true)
     }
 
     private func request(_ args: [String], _ item: BadgeSetting, title: String, message: String, confirm: Bool = false) {
         let icon = item != .count
         let file = icon ? tool.menu.file : tool.activity.file
-        let needsGrant = (item == .keep && mode == .needsAccess) ||
-            (!tool.hasAccess(file) && !(icon && tool.hasSavedIconAccess))
+        let saved = icon && ((item == .keep && tool.helperBookmark != nil) || tool.hasSavedIconAccess)
+        let needsGrant = (item == .keep && mode == .needsAccess) || (!tool.hasAccess(file) && !saved)
         if needsGrant {
             let reason = item == .keep ? "It saves access to one Control Center file until you turn this off." :
                 "Allow one change to " + (icon ? "the Control Center file." : "the Live Activity settings file.")

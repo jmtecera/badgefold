@@ -3,7 +3,7 @@ import CoreFoundation
 import Darwin
 import Foundation
 
-let version = "0.5.3"
+let version = "0.6.0"
 let usage = """
 BadgeFold \(version)
 
@@ -248,7 +248,7 @@ struct Command {
 
 // Choose the interface before touching preferences or starting AppKit.
 enum Launch {
-    case terminal, window, command(Command), worker(UUID), bundledWorker
+    case terminal, window, command(Command)
 
     // Homebrew and make install both expose the executable through a symlink.
     // In that case Bundle.main points at bin, not the containing application.
@@ -259,30 +259,8 @@ enum Launch {
         return app
     }
 
-    // Service Management looks for its plist inside the calling app.
-    // Preserve stdin and the terminal when invoked through a bin symlink.
-    func enterBundleIfNeeded() throws {
-        switch self {
-        case .terminal: break
-        case .command(let command) where !command.dry && [.iconKeep, .iconStop, .iconRestore].contains(command.action): break
-        default: return
-        }
-        guard Bundle.main.bundleURL.pathExtension != "app", let executable = Bundle.main.executableURL,
-              let app = Self.application(for: executable), let binary = Bundle(url: app)?.executableURL,
-              binary.path != CommandLine.arguments[0] else { return }
-        try binary.withUnsafeFileSystemRepresentation { path in
-            guard let path else { throw Problem("Missing app executable.") }
-            var args = Array(UnsafeBufferPointer(start: CommandLine.unsafeArgv, count: Int(CommandLine.argc) + 1))
-            args[0] = UnsafeMutablePointer(mutating: path)
-            execv(path, &args)
-            throw Problem("Couldn’t open BadgeFold.app.")
-        }
-    }
-
     init(_ args: [String], fromFinder: Bool = false, interactive: Bool = Terminal.available) throws {
         switch args {
-        case ["icon", "watch"] where fromFinder:
-            self = .bundledWorker
         case ["--gui"]:
             self = .window
         case ["--tui"]:
@@ -295,11 +273,7 @@ enum Launch {
         case [] where interactive:
             self = .terminal
         default:
-            if args.count == 3, args.prefix(2) == ["icon", "watch"], let id = UUID(uuidString: args[2]) {
-                self = .worker(id)
-            } else {
-                self = .command(try Command(args))
-            }
+            self = .command(try Command(args))
         }
     }
 }
@@ -351,7 +325,9 @@ struct BadgeFold {
         // Wait outside the lock for the helper to verify its own access.
         for _ in 0..<60 {
             switch iconMode {
-            case .active: return "Keep icon hidden is active."
+            case .active:
+                try locked(wait: true) { try keeper?.finishMigration() }
+                return "Keep icon hidden is active."
             case .starting: Thread.sleep(forTimeInterval: 0.1)
             case .needsAccess: throw Problem("Helper needs file access. Retry icon keep --prompt.", code: 77)
             case .paused: throw Problem("Helper paused. Check Login Items & Extensions.")
@@ -391,7 +367,7 @@ struct BadgeFold {
             if command.dry {
                 switch iconMode {
                 case .active:
-                    guard let keeper, let session = try IconSession.load(keeper.file) else { return "Keep mode is off." }
+                    guard let keeper, let session = try IconSession.load(keeper.currentFile) else { return "Keep mode is off." }
                     if let legacy = session.legacyFolder {
                         if let data = IconFileAccess.narrow(legacy, to: menu.file),
                            let grant = IconFileAccess.open(data, for: menu.file) {
@@ -409,7 +385,7 @@ struct BadgeFold {
                 case .needsAccess: return "The login helper needs renewed Control Center file access. No changes."
                 default: break
                 }
-                if hasSavedIconAccess {
+                if helperBookmark != nil || hasSavedIconAccess {
                     return "Saved Control Center approval is available. The helper verifies access at startup."
                 }
                 if hasAccess(menu.file) {
@@ -420,11 +396,32 @@ struct BadgeFold {
             guard let keeper else { throw Problem("Icon helper unavailable.") }
             if keeper.mode == .starting { return "Icon helper already starting." }
             if keeper.mode == .active {
-                if let session = try IconSession.load(keeper.file), keeper.needsMigration(session) {
+                if let session = try IconSession.load(keeper.currentFile), keeper.needsMigration(session) {
                     let bookmark = session.legacyFolder.flatMap { IconFileAccess.narrow($0, to: menu.file) } ?? session.bookmark
                     try keeper.start(bookmark: bookmark)
                 }
                 return "Icon helper already enabled."
+            }
+            if let bookmark = helperBookmark {
+                try keeper.start(bookmark: bookmark)
+                return "Resuming icon helper."
+            }
+            if let store = keeper.store, command.prompt &&
+                (keeper.mode == .needsAccess || (!hasAccess(menu.file) && !hasSavedIconAccess)) {
+                // Create the bookmark in the process that will reopen it at login.
+                let created = try store.install()
+                let grant: Data
+                do {
+                    grant = try store.run(["authorize"])
+                    guard !grant.isEmpty else { throw Problem("No file approval was returned.", code: 77) }
+                } catch {
+                    if created { try? store.remove() }
+                    throw error
+                }
+                // After registration starts macOS may need the app in place
+                // while the user reviews its background permission.
+                try keeper.start(bookmark: grant)
+                return "Starting icon helper."
             }
             let saved = savedIconAccess()
             defer { saved?.url.stopAccessingSecurityScopedResource() }
@@ -617,7 +614,9 @@ enum Consent {
 
     static func authorize(_ target: URL, action: String) throws -> URL? {
         let app = NSApplication.shared
-        if app.activationPolicy() != .regular { app.setActivationPolicy(.accessory) }
+        if app.activationPolicy() != .regular && !app.setActivationPolicy(.accessory) {
+            throw Problem("Couldn’t present the file approval window.", code: 77)
+        }
         app.activate()
         let picker = panel(for: target, action: action)
         guard picker.runModal() == .OK, let chosen = picker.url else {
@@ -632,7 +631,7 @@ enum Consent {
     }
 }
 
-#if !TESTING
+#if !TESTING && !BADGEFOLD_HELPER
 @main
 struct Main {
     @MainActor static func main() {
@@ -654,7 +653,6 @@ struct Main {
                 guard NSWorkspace.shared.open(bundle) else { throw Problem("Couldn’t open BadgeFold.") }
                 return
             }
-            try launch.enterBundleIfNeeded()
             let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
             let blue = library.appendingPathComponent("Preferences/com.apple.universalaccess.plist")
             let cc = library.appendingPathComponent("Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist")
@@ -673,15 +671,6 @@ struct Main {
                                                          CFNotificationName(rawValue: name), nil, nil, true)
                 }, keeper: IconKeeper(library: library, directory: journal.deletingLastPathComponent()))
             switch launch {
-            case .bundledWorker:
-                // A bundled launch agent has static arguments. Only a saved
-                // opt-in may supply the session, even if macOS relaunches it.
-                guard let keeper = tool.keeper, let session = try IconSession.load(keeper.file) else { return }
-                IconMonitor(tool: tool, id: session.id).run()
-            case .worker(let id):
-                // Creating NSApplication here registers the worker as the app
-                // to reopen. Finder must launch the settings window separately.
-                IconMonitor(tool: tool, id: id).run()
             case .window:
                 BadgeFoldWindow.open(tool)
             case .terminal:
