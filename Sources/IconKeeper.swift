@@ -204,7 +204,7 @@ struct IconKeeper {
         do {
             let source = currentFile
             guard let session = try IconSession.load(source) else { return .off }
-            if session.mode == .starting && Date().timeIntervalSince(session.started) > 10 { return .paused }
+            if session.mode == .starting && Date().timeIntervalSince(session.started) > Preference.startupTimeout { return .paused }
             if session.mode == .active {
                 guard let pid = session.pid, pid > 0, kill(pid, 0) == 0 else { return .paused }
                 if source == file, let store, !store.ownsProcess(pid) { return .paused }

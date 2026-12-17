@@ -12,6 +12,24 @@ func rejected(_ description: String, _ operation: () throws -> Void) throws {
 
 @main
 struct Tests {
+    static func testDelayedWrites() throws {
+        var time: TimeInterval = 0
+        var sleeps = 0
+        func wait(_ interval: TimeInterval) { time += interval; sleeps += 1 }
+        try check("immediate preference writes need no delay",
+                  Preference.waitForSave(now: { time }, sleep: wait) { true } && sleeps == 0)
+        for step in 1...2 {
+            let savedAt = time + 10
+            try check("background preference write \(step) can take ten seconds",
+                      Preference.waitForSave(now: { time }, sleep: wait) { time >= savedAt })
+        }
+        try check("startup covers both writes and launch time",
+                  time >= 20 && time < Preference.changeTimeout && Preference.changeTimeout < Preference.startupTimeout)
+        let deadline = time + Preference.saveTimeout
+        try check("a missing write still times out without spinning",
+                  !Preference.waitForSave(now: { time }, sleep: wait) { false } && time == deadline && sleeps < 200)
+    }
+
     static func testLaunch() throws {
         let build = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build")
         let app = build.appendingPathComponent("BadgeFold.app").resolvingSymlinksInPath()
@@ -149,6 +167,7 @@ struct Tests {
     }
 
     static func main() throws {
+        try testDelayedWrites()
         try testLaunch()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("test-badgefold-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

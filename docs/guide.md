@@ -102,7 +102,8 @@ If you approved a folder in an earlier version, BadgeFold tries to narrow that a
 ## If the badge stays visible
 
 - **The count came back.** An app marked Enabled can trigger the count for all active apps, including ones marked Muted. Review new apps or refresh if all are muted.
-- **The icon came back.** The one-time setting can reset after login. For ongoing use, [enable the helper](#keep-the-small-icon-hidden). If it is already enabled, check `badgefold status`. The setting is experimental and the icon may briefly reappear.
+- **The icon came back.** The one-time setting can reset after login. For ongoing use, [enable the helper](#keep-the-small-icon-hidden). If it is already enabled, check `badgefold status`. The setting is experimental. The icon can appear while macOS saves the preference, which may take several seconds.
+- **The helper is paused after a reinstall.** Check that BadgeFold Helper is allowed under General → Login Items. If it is already allowed, wait for macOS to finish updating the registration and retry `badgefold icon keep`. You don't need to reset other login items.
 - **macOS declined the change.** Go to System Settings → Privacy & Security → System & App Protection Override. Click ⓘ beside the app and change **Live Activity**. Apple's menu bar preferences are undocumented and may change across updates.
 - **The terminal shows a different version.** Run `type -a badgefold` and `badgefold --version`. An older Homebrew install and a per-user install can coexist. The first one on PATH wins.
 
