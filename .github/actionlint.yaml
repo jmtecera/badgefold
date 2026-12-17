@@ -1,0 +1,4 @@
+# GitHub's hosted macOS 27 runner label is missing in actionlint 1.7.12.
+# https://github.com/actions/runner-images#available-images
+self-hosted-runner:
+  labels: [xcode-27]
