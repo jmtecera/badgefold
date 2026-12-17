@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">BadgeFold — Eclipse</title>
+  <defs>
+    <path id="tile" d="M180 48H332C376 48 398 48 419 59Q441 71 453 93C464 114 464 136 464 180
+                       V332C464 376 464 398 453 419Q441 441 419 453C398 464 376 464 332 464
+                       H180C136 464 114 464 93 453Q71 441 59 419C48 398 48 376 48 332
+                       V180C48 136 48 114 59 93Q71 71 93 59C114 48 136 48 180 48Z"/>
+    <clipPath id="outline"><use xlink:href="#tile"/></clipPath>
+    <linearGradient id="plum" x1=".15" y1="0" x2=".83" y2=".87">
+      <stop stop-color="#5c4768"/>
+      <stop offset=".26" stop-color="#392b43"/>
+      <stop offset=".66" stop-color="#22192d"/>
+      <stop offset="1" stop-color="#181221"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".16" y1="0" x2=".45" y2="1">
+      <stop stop-color="#f3ddff" stop-opacity=".8"/>
+      <stop offset=".14" stop-color="#cfb6e5" stop-opacity=".18"/>
+      <stop offset=".66" stop-color="#b6a0cc" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#ceb4db" stop-opacity=".19"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop offset=".65" stop-color="#f6d2ff" stop-opacity=".53"/>
+      <stop offset=".78" stop-color="#ddaafa" stop-opacity=".15"/>
+      <stop offset=".9" stop-color="#dcbcff" stop-opacity=".035"/>
+      <stop offset="1" stop-color="#dcbcff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pearl" x1=".27" y1=".04" x2=".58" y2=".88">
+      <stop stop-color="#fffefb"/>
+      <stop offset=".58" stop-color="#fcf4ef"/>
+      <stop offset="1" stop-color="#edd6df"/>
+    </linearGradient>
+    <linearGradient id="pocket" gradientUnits="userSpaceOnUse" x1="274" y1="281" x2="334" y2="453">
+      <stop stop-color="#130d1d"/>
+      <stop offset=".16" stop-color="#342940"/>
+      <stop offset=".54" stop-color="#241c30"/>
+      <stop offset="1" stop-color="#181320"/>
+    </linearGradient>
+    <linearGradient id="lip" gradientUnits="userSpaceOnUse" x1="54" y1="0" x2="464" y2="0">
+      <stop stop-color="#6c4688"/>
+      <stop offset=".12" stop-color="#f3dfff"/>
+      <stop offset=".29" stop-color="#c18aef"/>
+      <stop offset=".57" stop-color="#f2defc"/>
+      <stop offset=".76" stop-color="#fffdf9"/>
+      <stop offset="1" stop-color="#766587"/>
+    </linearGradient>
+    <radialGradient id="bounce">
+      <stop stop-color="#bf73f7" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#a565e3" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <use xlink:href="#tile" fill="url(#plum)"/>
+  <g clip-path="url(#outline)">
+    <g id="moon">
+      <circle cx="253" cy="253" r="181" fill="url(#halo)"/>
+      <circle cx="253" cy="253" r="119" fill="url(#pearl)"/>
+    </g>
+    <g id="fold">
+      <path fill="url(#pocket)" d="M54 408C58 365 84 348 136 330L465 215V465H48Z"/>
+      <ellipse cx="138" cy="375" rx="93" ry="33" transform="rotate(-14 138 375)" fill="url(#bounce)"/>
+      <path fill="url(#lip)" d="M54 408C58 365 84 348 136 330L465 215V220L160 326C108 344 68 369 54 408Z"/>
+      <path d="M54 408C58 365 84 348 136 330L465 215" fill="none" stroke="#fff6ff" stroke-opacity=".6" stroke-width=".9"/>
+    </g>
+    <use xlink:href="#tile" fill="none" stroke="url(#rim)" stroke-width="4"/>
+  </g>
+</svg>
