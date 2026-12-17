@@ -4,7 +4,7 @@ SOURCES = $(wildcard Sources/*.swift)
 PREFIX ?= $(HOME)/.local
 BIN = $(PREFIX)/bin/badgefold
 
-.PHONY: all test test-picker install uninstall
+.PHONY: all test test-picker test-terminal install uninstall
 all: .build/badgefold
 
 .build/badgefold: $(SOURCES) Makefile
@@ -31,3 +31,6 @@ install: .build/badgefold
 uninstall:
 	@test ! -L "$(BIN)" || { echo "Refusing to remove a symlink. Use its package manager to remove it."; exit 1; }
 	rm -f "$(BIN)"
+
+test-terminal: .build/badgefold
+	python3 Tests/Terminal.py .build/badgefold
