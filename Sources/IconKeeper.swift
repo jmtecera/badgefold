@@ -286,7 +286,7 @@ extension BadgeFold {
 
     // Called under the same lock as foreground actions. Old, queued events
     // cannot re-enable hiding after restore or a newer enrollment.
-    func reconcileIcon(session id: UUID, refreshView: Bool) throws -> IconMode {
+    func reconcileIcon(session id: UUID, check: IconCheck) throws -> IconMode {
         try locked {
             guard let keeper, var session = try IconSession.load(keeper.file), session.id == id else { return .off }
             let oldMode = session.mode
@@ -309,12 +309,7 @@ extension BadgeFold {
                 do {
                     let state = try Undo.load(journal)
                     let items = try MenuItems(menu.read())
-                    // A restored menu extra may be visible even though the
-                    // on-disk preference is still false. Only force a refresh
-                    // for a lifecycle event, never for our own file writes.
-                    if refreshView || items.allowed != false {
-                        _ = try applyIcon(hide: true, state: state, items: items, keeping: true)
-                    }
+                    _ = try applyIcon(hide: true, state: state, items: items, keeping: check)
                     session.mode = .active
                 } catch { session.mode = hasAccess(menu.file) ? .failed : .needsAccess }
             }

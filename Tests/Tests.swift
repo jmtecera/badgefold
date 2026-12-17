@@ -12,6 +12,21 @@ func rejected(_ description: String, _ operation: () throws -> Void) throws {
 
 @main
 struct Tests {
+    static func testIconChecks() throws {
+        for agent in [iconID, "com.apple.MenuBarAgent"] {
+            try check("launching \(agent) only checks the preference", IconCheck.onLaunch(of: agent) == .repair)
+        }
+        try check("unrelated launches are ignored",
+                  IconCheck.onLaunch(of: nil) == nil && IconCheck.onLaunch(of: "org.example") == nil)
+        // A final value of false alone wouldn't catch a brief visible interval.
+        try check("routine checks leave a hidden icon alone", IconCheck.repair.visibilityChanges(from: false).isEmpty)
+        try check("routine checks hide a reset or missing entry without first enabling it",
+                  IconCheck.repair.visibilityChanges(from: true) == [false] &&
+                  IconCheck.repair.visibilityChanges(from: nil) == [false])
+        try check("unlock still refreshes an already hidden setting",
+                  IconCheck.reapply.visibilityChanges(from: false) == [true, false])
+    }
+
     static func testDelayedWrites() throws {
         var time: TimeInterval = 0
         var sleeps = 0
@@ -166,7 +181,32 @@ struct Tests {
                   retired == 2 && keeper.mode == .off && !FileManager.default.fileExists(atPath: prior.path))
     }
 
+    static func testHelperUpdate(_ root: URL, _ tool: BadgeFold) throws {
+        let directory = root.appendingPathComponent("support")
+        let store = HelperStore(directory: directory, payload: root)
+        try FileManager.default.createDirectory(at: store.app, withIntermediateDirectories: true)
+        var client = tool
+        client.keeper = IconKeeper(file: store.state, install: { _ in fatalError("Unexpected registration") },
+                                   uninstall: { fatalError("Unexpected removal") }, store: store)
+        var session = IconSession(id: UUID(), bookmark: Data([9]), mode: .paused, registeredVersion: "1.0.0")
+        try session.save(to: store.state)
+        let before = try Data(contentsOf: store.state)
+        for args in [["status"], ["icon", "keep", "--dry-run"]] {
+            let message = try client.run(Command(args))
+            try check("older fixed helper gets update steps in \(args.joined(separator: " "))",
+                      message.contains("badgefold icon stop") && message.contains("badgefold icon keep --prompt"))
+        }
+        try rejected("keep cannot replace an installed older helper in place") {
+            try client.run(Command(["icon", "keep", "--prompt"]))
+        }
+        try check("update advice leaves the existing opt-in untouched", try Data(contentsOf: store.state) == before)
+        session.registeredVersion = HelperStore.revision
+        try session.save(to: store.state)
+        try check("current helper needs no reinstall", !store.needsUpdate)
+    }
+
     static func main() throws {
+        try testIconChecks()
         try testDelayedWrites()
         try testLaunch()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("test-badgefold-\(UUID())")
@@ -204,6 +244,7 @@ struct Tests {
         }, refresh: { refreshed += 1 }, hasAccess: { _ in false })
         try testLoginUpgrade(root, tool)
         try testStableHandoff(root, tool)
+        try testHelperUpdate(root, tool)
         func run(_ args: String...) throws {
             let prompt = args.contains("--dry-run") ? [] : ["--prompt"]
             try tool.run(Command(args + prompt))
@@ -402,16 +443,16 @@ struct Tests {
         try keeper.start(bookmark: nil)
         let firstID = try IconSession.load(sessionFile)!.id
         let previousMTime = try FileManager.default.attributesOfItem(atPath: menu.file.path)[.modificationDate] as! Date
-        try check("matching preference is left alone", try client.reconcileIcon(session: firstID, refreshView: false) == .active)
+        try check("matching preference is left alone", try client.reconcileIcon(session: firstID, check: .repair) == .active)
         try check("ordinary check performs no menu write", try FileManager.default.attributesOfItem(atPath: menu.file.path)[.modificationDate] as? Date == previousMTime)
         try client.run(Command(["icon", "keep"]))
         try check("repeat enable leaves the active job alone", starts == 1 && stops == 0)
         try check("unlock reapplies even when the preference is already false",
-                  try client.reconcileIcon(session: firstID, refreshView: true) == .active &&
+                  try client.reconcileIcon(session: firstID, check: .reapply) == .active &&
                   (FileManager.default.attributesOfItem(atPath: menu.file.path)[.modificationDate] as! Date) != previousMTime &&
                   MenuItems(menu.read()).allowed == false)
         try check("existing icon undo survives wake", try Data(contentsOf: journal) == legacy)
-        try check("no background prompts on permission loss", try blocked.reconcileIcon(session: firstID, refreshView: false) == .needsAccess)
+        try check("no background prompts on permission loss", try blocked.reconcileIcon(session: firstID, check: .repair) == .needsAccess)
         try check("preview reports expired helper access",
                   try blocked.run(Command(["icon", "keep", "--dry-run"])).contains("needs renewed"))
         try check("status reports lost access", try blocked.run(Command(["status"])).contains("needs access"))
@@ -441,12 +482,12 @@ struct Tests {
                   Data(contentsOf: journal) == legacy)
         try keeper.start(bookmark: nil)
         let secondID = try IconSession.load(sessionFile)!.id
-        try check("previous generation can't update the icon", try client.reconcileIcon(session: firstID, refreshView: true) == .off)
+        try check("previous generation can't update the icon", try client.reconcileIcon(session: firstID, check: .reapply) == .off)
         let savedMenu = try Data(contentsOf: menu.file)
         try FileManager.default.removeItem(at: menu.file)
-        try check("temporary missing plist is recoverable", try client.reconcileIcon(session: secondID, refreshView: false) == .failed)
+        try check("temporary missing plist is recoverable", try client.reconcileIcon(session: secondID, check: .repair) == .failed)
         try savedMenu.write(to: menu.file)
-        try check("a replaced plist is rechecked", try client.reconcileIcon(session: secondID, refreshView: false) == .active)
+        try check("a replaced plist is rechecked", try client.reconcileIcon(session: secondID, check: .repair) == .active)
         try client.run(Command(["icon", "stop"]))
         try check("stop only keeps the last preference and undo", try client.iconMode == .off && stops == 2 &&
                   MenuItems(menu.read()).allowed == false && Data(contentsOf: journal) == legacy)

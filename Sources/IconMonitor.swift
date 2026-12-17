@@ -2,16 +2,37 @@ import AppKit
 import Darwin
 import Foundation
 
+enum IconCheck {
+    case repair, reapply
+
+    // Both agents can relaunch during ordinary use, without a new session.
+    static func onLaunch(of bundleID: String?) -> Self? {
+        guard bundleID == iconID || bundleID == "com.apple.MenuBarAgent" else { return nil }
+        return .repair
+    }
+
+    func visibilityChanges(from allowed: Bool?) -> [Bool] {
+        switch self {
+        case .repair:
+            // Never opt the icon back in, even when the whole entry disappeared.
+            return allowed == false ? [] : [false]
+        case .reapply:
+            // After login or unlock the menu extra can be visible even
+            // though the saved setting is false. Force a transition then.
+            return allowed == true ? [false] : [true, false]
+        }
+    }
+}
+
 // All callbacks run on the main run loop. A burst of wake/unlock events
 // gets one delayed refresh, after macOS has recreated its menu extra.
 final class IconMonitor {
     private let tool: BadgeFold
     private let id: UUID
     private var pending: DispatchWorkItem?
-    private var force = false
+    private var nextCheck: IconCheck = .repair
     private var locked = false
     private var retryCount = 0
-    private var agentPIDs: [pid_t] = []
     private var watching: DispatchSourceFileSystemObject?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var running = true
@@ -33,24 +54,24 @@ final class IconMonitor {
         observe(system, .init("com.apple.screenIsLocked")) { [weak self] _ in self?.locked = true }
         observe(system, .init("com.apple.screenIsUnlocked")) { [weak self] _ in
             self?.locked = false
-            self?.schedule(refresh: true)
+            self?.schedule(.reapply)
         }
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.sessionDidBecomeActiveNotification] {
-            observe(workspace, name) { [weak self] _ in self?.schedule(refresh: true) }
+            observe(workspace, name) { [weak self] _ in self?.schedule(.reapply) }
         }
         observe(workspace, NSWorkspace.didLaunchApplicationNotification) { [weak self] notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.bundleIdentifier == iconID || app.bundleIdentifier == "com.apple.MenuBarAgent" else { return }
-            self?.schedule(refresh: true)
+                  let check = IconCheck.onLaunch(of: app.bundleIdentifier) else { return }
+            self?.schedule(check)
         }
 
         // A fallback read catches missed filesystem notifications. Only
         // write when the stored preference actually needs to change.
-        let check = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.schedule(refresh: false) }
+        let check = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.schedule(.repair) }
         check.tolerance = 10
         RunLoop.current.add(check, forMode: .common)
-        schedule(refresh: true)
+        schedule(.reapply)
         CFRunLoopRun()
         check.invalidate()
         pending?.cancel()
@@ -74,20 +95,20 @@ final class IconMonitor {
             // approved file again after the coalesced preference check.
             self.watching?.cancel()
             self.watching = nil
-            self.schedule(refresh: false)
+            self.schedule(.repair)
         }
         watching = source
         source.resume()
     }
 
-    private func schedule(refresh: Bool) {
+    private func schedule(_ check: IconCheck) {
         guard running else { return }
-        force = force || refresh
-        if pending != nil && !refresh { return }
+        if check == .reapply { nextCheck = .reapply }
+        else if pending != nil { return }
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.checkSetting() }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (refresh ? 0.8 : 0.4), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (nextCheck == .reapply ? 0.8 : 0.4), execute: work)
     }
 
     private func stop() {
@@ -102,20 +123,16 @@ final class IconMonitor {
         // Use the session hint when available, including on the fallback timer.
         if let state = CGSessionCopyCurrentDictionary() as? [String: Any] {
             let screenLocked = state["CGSSessionScreenIsLocked"] as? Bool ?? false
-            if locked && !screenLocked { force = true }
+            if locked && !screenLocked { nextCheck = .reapply }
             locked = screenLocked
         }
         guard !locked else { return }
-        let currentPIDs = [iconID, "com.apple.MenuBarAgent"].flatMap {
-            NSRunningApplication.runningApplications(withBundleIdentifier: $0).map(\.processIdentifier)
-        }
-        if currentPIDs != agentPIDs { force = true; agentPIDs = currentPIDs }
         do {
-            let result = try tool.reconcileIcon(session: id, refreshView: force)
+            let result = try tool.reconcileIcon(session: id, check: nextCheck)
             switch result {
             case .active:
                 retryCount = 0
-                force = false
+                nextCheck = .repair
                 watchFile()
             case .needsAccess, .off:
                 stop()
@@ -123,16 +140,17 @@ final class IconMonitor {
                 // A transient read or write failure shouldn't lose a wake refresh.
                 if retryCount < 3 {
                     retryCount += 1
-                    schedule(refresh: force)
+                    schedule(nextCheck)
                 } else {
-                    // Rate-limit repeated failures until the next lifecycle event.
+                    // Don't carry a stale wake refresh into later routine checks.
+                    nextCheck = .repair
                     watching?.cancel()
                     watching = nil
                 }
             default: stop()
             }
         } catch let error as Problem where error.code == 75 {
-            schedule(refresh: force)
+            schedule(nextCheck)
         } catch {
             stop()
         }

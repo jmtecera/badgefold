@@ -9,7 +9,8 @@ struct HelperStore {
     static let identifier = "com.github.jmtecera.badgefold.helper"
     static let label = identifier + ".reapply"
     static let name = "BadgeFold Helper.app"
-    static let revision = "1.0.0"
+    static let revision = "1.0.1"
+    static let updateInstructions = "To update BadgeFold Helper, run badgefold icon stop, then badgefold icon keep --prompt."
     static let program = "Contents/MacOS/BadgeFoldHelper"
 
     let directory: URL
@@ -19,6 +20,13 @@ struct HelperStore {
     var state: URL { directory.appendingPathComponent("helper-session.json") }
     private var receipt: URL { directory.appendingPathComponent("helper.sha256") }
     private var fm: FileManager { .default }
+
+    // A fixed-location helper stays in place across main app upgrades.
+    // Report this separately from migration of the older bundled login item.
+    var needsUpdate: Bool {
+        guard let session = try? IconSession.load(state), let installed = session.registeredVersion else { return false }
+        return installed != Self.revision && fm.fileExists(atPath: app.path)
+    }
 
     static func current(directory: URL) -> Self {
         let app = Bundle.main.executableURL.flatMap(Launch.application) ?? Bundle.main.bundleURL
@@ -92,7 +100,7 @@ struct HelperStore {
             try verifyInstalled()
             let metadata = try unpack(Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))) as? Dict
             guard metadata?["CFBundleVersion"] as? String == Self.revision else {
-                throw Problem("A different helper version is installed. Stop it before enabling the update.")
+                throw Problem(Self.updateInstructions)
             }
             return false
         }

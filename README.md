@@ -38,7 +38,7 @@ brew install badgefold
 
 Run **`badgefold`** for the terminal menu or **`badgefold --gui`** for the Mac window. To update later, run `brew upgrade badgefold`.
 
-**Upgrading from 0.5.3 or earlier?** If you had **Reapply after unlock** enabled, run `badgefold icon keep` once after upgrading, then check `badgefold status` for `Keep icon hidden: active`. Otherwise, no setup is needed.
+**Upgrading to 0.6.1?** If you used **Reapply after unlock** in 0.6.0, turn it off and back on once in the updated app to install the fix for the small icon flashing during normal use. You may need to approve the Control Center file again. If the helper was off, there’s nothing else to do. [Terminal steps and upgrades from earlier versions](docs/guide.md#upgrading-to-061)
 
 Starting with 0.6.0, the [optional helper](docs/guide.md#keep-the-small-icon-hidden) runs from a fixed location in your Library so Homebrew can clean up older versions without removing it. **Run `badgefold icon stop` before `brew uninstall badgefold`.** [Already uninstalled?](docs/guide.md#uninstall)
 

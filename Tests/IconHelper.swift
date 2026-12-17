@@ -107,7 +107,7 @@ struct IconHelperTest {
         // The old schema is read only while migrating an existing opt-in.
         let old = IconSession(id: UUID(), bookmark: nil, legacyFolder: oldGrant)
         try JSONEncoder().encode(old).write(to: state)
-        try expect("existing helper migrates", try tool.reconcileIcon(session: old.id, refreshView: true) == .active)
+        try expect("existing helper migrates", try tool.reconcileIcon(session: old.id, check: .reapply) == .active)
         let migrated = try IconSession.load(state)!
         try expect("legacy folder bookmark discarded", migrated.legacyFolder == nil && migrated.bookmark != nil)
         try expect("narrowed bookmark verifies", tool.hasSavedIconAccess)
@@ -133,11 +133,15 @@ struct IconHelperTest {
             Thread.sleep(forTimeInterval: 1)
             try expect("file bookmark resolves after replacement \(pass)", tool.hasSavedIconAccess)
             let current = try MenuItems(menu.read())
-            try menu.write(from: current.original as NSData?, to: current.updated(true) as NSData?)
+            // macOS can either re-enable the icon or drop its record.
+            let reset = pass == 1 ? try current.updated(true) : nil
+            try menu.write(from: current.original as NSData?, to: reset as NSData?)
             // Finish well before the 60-second timer so polling can't mask a
             // missing file watcher. Wait for the last verified write to finish.
             for _ in 0..<60 {
-                if try MenuItems(menu.read()).allowed == false { break }
+                let allowed = try MenuItems(menu.read()).allowed
+                if reset == nil && allowed == true { throw Problem("Repair briefly enabled the missing icon") }
+                if allowed == false { break }
                 Thread.sleep(forTimeInterval: 0.1)
             }
             try tool.locked(wait: true) {
@@ -161,7 +165,7 @@ struct IconHelperTest {
         try expect("restore removes helper and opt-in", tool.iconMode == .off && !tool.hasSavedIconAccess &&
                    !FileManager.default.fileExists(atPath: item.plist.path) && !FileManager.default.fileExists(atPath: state.path))
         try expect("restore removes temporary entry", try menu.read()[trackedKey] == nil)
-        try expect("late event ignored", try tool.reconcileIcon(session: before.id, refreshView: true) == .off)
+        try expect("late event ignored", try tool.reconcileIcon(session: before.id, check: .reapply) == .off)
         try expect("no writes after restore", try menu.read()[trackedKey] == nil)
     }
 }

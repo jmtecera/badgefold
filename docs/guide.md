@@ -8,16 +8,14 @@ Use the [Homebrew instructions](../README.md#homebrew) with Homebrew 7 or later.
 
 Look for `Pouring badgefold-…bottle.tar.gz` during installation. If Homebrew proposes a source build and you want to avoid installing developer tools, cancel and check for a matching release. Building from source requires Apple's Command Line Tools.
 
-### Upgrading to 0.6.0
+### Upgrading to 0.6.1
 
-Use `brew upgrade badgefold` to update. If **Reapply after unlock** was off, no further setup is needed. If it was on in 0.5.3 or earlier, run these commands once after upgrading to move your existing setup to the new helper.
+Run `brew update` and `brew upgrade badgefold`. If **Reapply after unlock** was off, no further setup is needed.
 
-```sh
-badgefold icon keep
-badgefold status
-```
+- **From 0.6.0** — Homebrew leaves the installed helper in place. To get the fix for the small icon flashing during normal use, turn **Reapply after unlock** off and back on in the updated app, or [update the helper from Terminal](#updating-the-helper).
+- **From 0.5.3 or earlier** — Run `badgefold icon keep` once to migrate the old login item.
 
-Wait for `Keep icon hidden: active`. If the status says `starting`, check again in a few seconds. If it says `needs access`, run `badgefold icon keep --prompt` to [renew access to the Control Center file](#permissions).
+Run `badgefold status` and look for `Keep icon hidden: active`. If the status says `starting`, check again in a few seconds. If it says `needs access`, run `badgefold icon keep --prompt` to [renew access to the Control Center file](#permissions).
 
 ### Switching from an earlier preview
 
@@ -69,7 +67,17 @@ The optional helper starts at login and reapplies the small icon setting when yo
 
 BadgeFold.app includes a separately signed copy of **BadgeFold Helper**. When you enable **Reapply after unlock**, BadgeFold copies it to `~/Library/Application Support/BadgeFold/BadgeFold Helper.app`. Look for **BadgeFold Helper** under **System Settings → General → Login Items → Background App Activity**. macOS may show a notification when you enable it.
 
-The helper has its own version. Upgrading or reinstalling BadgeFold leaves the same helper revision in place. Homebrew can remove old versions of the main app without breaking the helper’s login path.
+The helper has its own version. Upgrading or reinstalling BadgeFold leaves the installed helper in place. Homebrew can remove old versions of the main app without breaking the helper’s login path.
+
+### Updating the helper
+
+If `badgefold status` recommends a helper update, turn **Reapply after unlock** off and back on in the updated app, or run the following commands with the updated CLI. Stopping keeps the last icon setting and undo history, but forgets the saved file approval. You may need to approve the file again.
+
+```sh
+badgefold icon stop
+badgefold icon keep --prompt
+badgefold status
+```
 
 Run `badgefold status` to check the saved request and helper state. BadgeFold cannot see whether the icon is on screen.
 
@@ -102,6 +110,7 @@ If you approved a folder in an earlier version, BadgeFold tries to narrow that a
 ## If the badge stays visible
 
 - **The count came back.** An app marked Enabled can trigger the count for all active apps, including ones marked Muted. Review new apps or refresh if all are muted.
+- **The small icon flashes during normal use.** Helper 1.0.0 could briefly enable the icon when a menu bar process restarted. [Update the helper](#updating-the-helper) to 1.0.1 or later. Routine checks now leave a hidden icon alone and repair a missing entry directly. The icon can still appear briefly at login, wake or unlock.
 - **The icon came back.** The one-time setting can reset after login. For ongoing use, [enable the helper](#keep-the-small-icon-hidden). If it is already enabled, check `badgefold status`. The setting is experimental. The icon can appear while macOS saves the preference, which may take several seconds.
 - **The helper is paused after a reinstall.** Check that BadgeFold Helper is allowed under General → Login Items. If it is already allowed, wait for macOS to finish updating the registration and retry `badgefold icon keep`. You don't need to reset other login items.
 - **macOS declined the change.** Go to System Settings → Privacy & Security → System & App Protection Override. Click ⓘ beside the app and change **Live Activity**. Apple's menu bar preferences are undocumented and may change across updates.
