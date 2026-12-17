@@ -3,12 +3,12 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.github.jmtecera.badgefold.reapply</string>
+    <string>com.github.jmtecera.badgefold.helper.reapply</string>
     <key>BundleProgram</key>
-    <string>Contents/MacOS/badgefold</string>
+    <string>Contents/MacOS/BadgeFoldHelper</string>
     <key>ProgramArguments</key>
     <array>
-        <string>badgefold</string>
+        <string>BadgeFoldHelper</string>
         <string>icon</string>
         <string>watch</string>
     </array>

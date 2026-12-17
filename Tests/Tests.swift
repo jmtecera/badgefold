@@ -22,18 +22,17 @@ struct Tests {
         try check("the login item's parent contains the Eclipse icon",
                   bundle.bundleIdentifier == "com.github.jmtecera.badgefold" && icon == "BadgeFold.icns" &&
                   Data(contentsOf: resources.appendingPathComponent(icon)).prefix(4) == Data("icns".utf8))
-        let agent = app.appendingPathComponent("Contents/Library/LaunchAgents/\(IconLoginItem.plistName)")
+        let helper = app.appendingPathComponent("Contents/Helpers/\(HelperStore.name)")
+        let agent = helper.appendingPathComponent("Contents/Library/LaunchAgents/\(HelperStore.label).plist")
         guard let job = try unpack(Data(contentsOf: agent)) as? Dict,
               let program = job["BundleProgram"] as? String, let args = job["ProgramArguments"] as? [String] else {
             throw Problem("Missing bundled login item")
         }
         try check("the login item launches this bundle's executable",
-                  job["Label"] as? String == IconLoginItem.label && IconLoginItem.label != IconLoginItem.legacyLabel &&
-                  job["Program"] == nil && app.appendingPathComponent(program).path == bundle.executableURL?.path)
-        guard args.first == "badgefold", case .bundledWorker = try Launch(Array(args.dropFirst()), fromFinder: true) else {
-            throw Problem("Bundled agent did not select the background worker")
-        }
-        try rejected("the bundled worker cannot be started by an interactive command") { _ = try Launch(["icon", "watch"]) }
+                  job["Label"] as? String == HelperStore.label && HelperStore.label != IconLoginItem.bundledLabel &&
+                  job["Program"] == nil && helper.appendingPathComponent(program).path == Bundle(url: helper)?.executableURL?.path)
+        try check("the separate worker has fixed arguments", args == ["BadgeFoldHelper", "icon", "watch"])
+        try rejected("the main app cannot start a worker") { _ = try Launch(["icon", "watch"], fromFinder: true) }
         try check("a standalone executable does not open its enclosing directory",
                   Launch.application(for: build.appendingPathComponent("tests")) == nil)
         guard case .window = try Launch([], fromFinder: true, interactive: false) else {
@@ -41,10 +40,9 @@ struct Tests {
         }
         print("PASS Finder opens the window")
         let id = UUID()
-        guard case .worker(let workerID) = try Launch(["icon", "watch", id.uuidString], fromFinder: true, interactive: false) else {
-            throw Problem("Login item tried to open a user interface")
+        try rejected("main app no longer handles legacy worker sessions") {
+            _ = try Launch(["icon", "watch", id.uuidString], fromFinder: true)
         }
-        try check("the login item selects the correct worker", workerID == id)
         try rejected("malformed worker arguments are rejected") {
             _ = try Launch(["icon", "watch", "invalid"], fromFinder: true)
         }
@@ -100,8 +98,54 @@ struct Tests {
             try client.run(Command(["icon", "keep"]))
             let updated = try IconSession.load(state)
             try check("an older bundled helper refreshes once and keeps its file approval",
-                      calls == before + 1 && updated?.registeredVersion == version && updated?.bookmark == grant)
+                      calls == before + 1 && updated?.registeredVersion == HelperStore.revision && updated?.bookmark == grant)
         }
+    }
+
+    static func testStableHandoff(_ root: URL, _ tool: BadgeFold) throws {
+        let prior = root.appendingPathComponent("versioned.json")
+        let file = root.appendingPathComponent("fixed.json")
+        let old = IconSession(id: UUID(), bookmark: nil, mode: .active, pid: getpid(), registeredVersion: "0.5.3")
+        try old.save(to: prior)
+        let original = try Data(contentsOf: prior)
+        var fail = true
+        var retired = 0
+        var registrations = 0
+        var client = tool
+        let opaqueGrant = Data([11, 17, 23])
+        let keeper = IconKeeper(file: file, install: { id in
+            registrations += 1
+            if fail { throw Problem("Test handoff failure") }
+            guard var session = try IconSession.load(file), session.id == id else { throw Problem("Missing opt-in") }
+            session.mode = .active
+            session.pid = getpid()
+            try session.save(to: file)
+        }, uninstall: { throw Problem("Test unregister failure") }, previousFile: prior, retirePrevious: {
+            if FileManager.default.fileExists(atPath: prior.path) {
+                retired += 1
+                try FileManager.default.removeItem(at: prior)
+            }
+        })
+        client.keeper = keeper
+        try rejected("a failed handoff reports the failure") { try client.run(Command(["icon", "keep"])) }
+        try check("the old session survives a failed handoff unchanged",
+                  try Data(contentsOf: prior) == original && !FileManager.default.fileExists(atPath: file.path)
+                  && retired == 0 && keeper.mode == .active)
+        fail = false
+        try client.run(Command(["icon", "keep"]))
+        try check("confirmed startup retires just the previous worker",
+                  try retired == 1 && keeper.currentFile == file && IconSession.load(file)?.id == old.id)
+        try client.run(Command(["icon", "keep"]))
+        try check("ordinary upgrades leave the stable registration alone", registrations == 2)
+        let paused = IconSession(id: UUID(), bookmark: opaqueGrant, mode: .paused, registeredVersion: HelperStore.revision)
+        try paused.save(to: file)
+        try client.run(Command(["icon", "keep"]))
+        try check("the helper can reclaim its approval even if the parent cannot resolve it",
+                  try IconSession.load(file)?.bookmark == opaqueGrant && !client.hasSavedIconAccess)
+        try old.save(to: prior)
+        try rejected("a failed stop reports the cleanup problem") { try keeper.stop() }
+        try check("stop clears both opt-ins even after interrupted migration",
+                  retired == 2 && keeper.mode == .off && !FileManager.default.fileExists(atPath: prior.path))
     }
 
     static func main() throws {
@@ -140,6 +184,7 @@ struct Tests {
             return target
         }, refresh: { refreshed += 1 }, hasAccess: { _ in false })
         try testLoginUpgrade(root, tool)
+        try testStableHandoff(root, tool)
         func run(_ args: String...) throws {
             let prompt = args.contains("--dry-run") ? [] : ["--prompt"]
             try tool.run(Command(args + prompt))

@@ -138,7 +138,7 @@ struct Menu {
                         note: "Keeps icon setting.", needsAccess: false)
         }
         let target = icon ? tool.menu.file : tool.activity.file
-        let saved = icon && tool.hasSavedIconAccess
+        let saved = icon && ((action == "keep" && tool.helperBookmark != nil) || tool.hasSavedIconAccess)
         let needsAccess = (action == "keep" && iconMode == .needsAccess) || (!saved && !tool.hasAccess(target))
         if action == "keep" {
             let access = needsAccess ? "One Control Center file" : (saved ? "Saved file approval" : "Uses existing access")

@@ -26,7 +26,7 @@ source_sha=$(cut -d ' ' -f1 "dist/$source.sha256")
 work=$(mktemp -d /Users/Shared/.badgefold-release.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_DEVELOPER=1
-export HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ENV_HINTS=1
+export HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_AUTOREMOVE=1 HOMEBREW_NO_ENV_HINTS=1
 original=$(brew --repository)
 prefix="$work/brew"
 git clone --quiet --shared "$original" "$prefix"
@@ -40,7 +40,9 @@ done
 export PATH="$prefix/bin:$PATH" XDG_CONFIG_HOME="$work/config"
 export HOMEBREW_CACHE="$work/cache" HOMEBREW_TEMP="$work/tmp" HOMEBREW_LOGS="$work/logs"
 mkdir -p "$prefix/Cellar" "$XDG_CONFIG_HOME" "$HOMEBREW_CACHE" "$HOMEBREW_TEMP" "$HOMEBREW_LOGS"
-[[ $(brew --prefix) == "$prefix" && $(brew --repository) == "$prefix" && $(brew --cache) == "$work/cache" ]]
+[[ $(command -v brew) == "$prefix/bin/brew" && $(brew --prefix) == "$prefix" &&
+   $(brew --repository) == "$prefix" && $(brew --cache) == "$work/cache" &&
+   $(brew --cellar) == "$prefix/Cellar" ]] || { echo "Homebrew is not isolated." >&2; exit 1; }
 tapdir=$(brew --repository "$tap")
 [[ "$tapdir" == "$prefix/Library/Taps/jmtecera/homebrew-tools" && ! -e "$tapdir" ]]
 mkdir -p "$tapdir/Formula" "$work/bottles" "$work/stage/Formula"
@@ -64,9 +66,16 @@ class Badgefold < Formula
     bin.install_symlink libexec/"BadgeFold.app/Contents/MacOS/badgefold"
   end
 
+  def caveats
+    <<~EOS
+      If you enable the login helper, run badgefold icon stop before brew uninstall badgefold.
+    EOS
+  end
+
   test do
     assert_equal version.to_s, shell_output("#{bin}/badgefold --version").strip
     assert_match "icon restore", shell_output("#{bin}/badgefold --help")
+    assert_path_exists libexec/"BadgeFold.app/Contents/Helpers/BadgeFold Helper.app/Contents/MacOS/BadgeFoldHelper"
   end
 end
 RUBY
@@ -85,6 +94,8 @@ brew trust --formula "$formula"
 seed_cache --build-from-source "$root/dist/$source"
 brew install --build-bottle "$formula"
 brew test "$formula"
+keg="$prefix/Cellar/badgefold/$version"
+sh scripts/package-app.sh verify "$keg/libexec/BadgeFold.app"
 cd "$work/bottles"
 brew bottle --json --no-rebuild --root-url="$base" "$formula"
 brew bottle --merge --write --no-commit ./*.bottle.json
@@ -110,16 +121,17 @@ print(name)
 PY
 )
 
+[[ $(brew --cellar) == "$prefix/Cellar" && -f "$keg/INSTALL_RECEIPT.json" ]]
 brew uninstall "$formula"
 brew trust --formula "$formula"
 seed_cache --force-bottle "$work/bottles/$bottle"
 # Use the normal user command, without --force-bottle. Reject a source fallback.
 brew install badgefold
-receipt="$prefix/Cellar/badgefold/$version/INSTALL_RECEIPT.json"
+receipt="$keg/INSTALL_RECEIPT.json"
 [[ $(plutil -extract poured_from_bottle raw "$receipt") == true ]]
 brew test "$formula"
 [[ $("$prefix/bin/badgefold" --version) == "$version" ]]
-codesign --verify --strict "$prefix/Cellar/badgefold/$version/libexec/BadgeFold.app"
+(cd "$root" && sh scripts/package-app.sh verify "$keg/libexec/BadgeFold.app")
 echo "PASS brew installed BadgeFold $version from the bottle"
 
 cp "$recipe" "$work/stage/Formula/badgefold.rb"

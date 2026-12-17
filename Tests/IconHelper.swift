@@ -22,7 +22,7 @@ private struct FixtureLoginItem {
         let fm = FileManager.default
         guard fm.isExecutableFile(atPath: executable.path) else { throw Problem("Install BadgeFold before enabling the helper.") }
         try fm.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let source = URL(fileURLWithPath: "Sources").appendingPathComponent(IconLoginItem.plistName)
+        let source = URL(fileURLWithPath: "Helper").appendingPathComponent(HelperStore.label + ".plist")
         guard var job = try unpack(Data(contentsOf: source)) as? Dict else { throw Problem("Invalid agent") }
         job["Label"] = label
         job.removeValue(forKey: "BundleProgram")
@@ -84,7 +84,7 @@ struct IconHelperTest {
             authorize: { _, _ in throw Problem("Unexpected picker") },
             refresh: { fatalError("Unexpected activity change") }, keeper: keeper)
         if CommandLine.arguments.count > 1 {
-            guard case .bundledWorker = try Launch(Array(CommandLine.arguments.dropFirst()), fromFinder: true),
+            guard Array(CommandLine.arguments.dropFirst()) == ["icon", "watch"],
                   let current = try IconSession.load(state), tool.hasSavedIconAccess else { exit(1) }
             IconMonitor(tool: tool, id: current.id).run()
             return

@@ -28,7 +28,6 @@ struct TerminalHarness {
         case .terminal: try Terminal.run(tool)
         case .command(let command): print(try tool.run(command))
         case .window: print("GUI selected")
-        case .worker, .bundledWorker: fatalError("Tests must not start a login helper")
         }
     }
 }
