@@ -1,13 +1,13 @@
 class Badgefold < Formula
   desc "Manage the macOS menu bar app control indicator"
   homepage "https://github.com/jmtecera/badgefold"
-  url "https://github.com/jmtecera/badgefold/releases/download/v0.5.2/badgefold-0.5.2.zip"
-  sha256 "e43a14c7ac7a51b56a8b2fd2607e2a06ae58e747dcdb6a9f655dde96a0c70074"
+  url "https://github.com/jmtecera/badgefold/releases/download/v0.5.3/badgefold-0.5.3.zip"
+  sha256 "8f5288c8efee3a54692140207dec2cc564186693b9b70e88153c2f547cf897e9"
   license "MIT"
 
   bottle do
-    root_url "https://github.com/jmtecera/badgefold/releases/download/v0.5.2"
-    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "68881c4f2416cbee5af2f9e3256cbf10d985aa4f034cdf5fef70310008c0f454"
+    root_url "https://github.com/jmtecera/badgefold/releases/download/v0.5.3"
+    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "cdd3e4556700073943489274eac81c24d010424bb11b368dacf0e3c1a78507e8"
   end
 
   depends_on arch: :arm64
