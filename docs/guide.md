@@ -4,16 +4,17 @@
 
 ## Installation
 
-Use the [Homebrew instructions](../README.md#homebrew) with Homebrew 7 or later. Homebrew checks the download against the SHA-256 value in the formula. A bottle is a prebuilt Homebrew package and carries no Apple notarization guarantee.
+Use the [install instructions](../README.md#install) with Homebrew 7 or later. Homebrew checks the download against the SHA-256 value in the formula. A bottle is a prebuilt Homebrew package and carries no Apple notarization guarantee.
 
 Look for `Pouring badgefold-…bottle.tar.gz` during installation. If Homebrew proposes a source build and you want to avoid installing developer tools, cancel and check for a matching release. Building from source requires Apple's Command Line Tools.
 
-### Upgrading to 0.6.1
+### Upgrading to 0.6.2
 
 Run `brew update` and `brew upgrade badgefold`. If **Reapply after unlock** was off, no further setup is needed.
 
-- **From 0.6.0** — Homebrew leaves the installed helper in place. To get the fix for the small icon flashing during normal use, turn **Reapply after unlock** off and back on in the updated app, or [update the helper from Terminal](#updating-the-helper).
-- **From 0.5.3 or earlier** — Run `badgefold icon keep` once to migrate the old login item.
+- **From 0.6.1:** There’s nothing else to do. Your helper is already up to date.
+- **From 0.6.0:** Homebrew leaves the installed helper in place. To get the fix for the small icon flashing during normal use, turn **Reapply after unlock** off and back on in the updated app, or [update the helper from Terminal](#updating-the-helper).
+- **From 0.5.3 or earlier:** Run `badgefold icon keep` once to migrate the old login item.
 
 Run `badgefold status` and look for `Keep icon hidden: active`. If the status says `starting`, check again in a few seconds. If it says `needs access`, run `badgefold icon keep --prompt` to [renew access to the Control Center file](#permissions).
 
@@ -28,12 +29,12 @@ Run `badgefold` in an interactive terminal. The explicit `badgefold --tui` optio
 Use **↑ ↓** or **J** and **K** to move, **Return** to select, **Esc** to go back, **R** to reload and **Q** to quit. Set `NO_COLOR=1` for plain text.
 
 - **Choose apps** lets you mark apps with **Space** and review them with **Return**. When all are muted, **View apps** shows the list.
-- **Hide both** reviews the count and the small icon separately. If an approval is needed, press **P** to open the macOS file dialog. **Esc** cancels the remaining steps. **Undo** can restore completed changes.
+- **Hide both** reviews the count and the small icon separately. If an approval is needed, the review screen says so. Press **Return** (or **P**) to continue, then click **Allow** in the macOS dialog. **Esc** cancels the remaining steps. **Undo** can restore completed changes.
 - **Keep icon hidden** controls the [login helper](#keep-the-small-icon-hidden). When active, choose **Stop only** to keep the last setting or **Stop & restore icon** to restore the original setting.
 
-## Optional Mac window (GUI)
+## Mac window (GUI)
 
-Run `badgefold --gui` to open the three switches. If you used `make install`, you can also open `~/Applications/BadgeFold.app` in Finder. The **BadgeFold** menu includes **Refresh** (⌘R), **Restore Count Settings…** and **About BadgeFold**.
+Run `badgefold --gui` to open the window. Until something is hidden, it offers **Hide Badge**, which hides the count and turns on the login helper for the small icon. Click **Options** for the three switches. If you used `make install`, you can also open `~/Applications/BadgeFold.app` in Finder. The **BadgeFold** menu includes **Refresh** (⌘R), **Restore Count Settings…** and **About BadgeFold**.
 
 - **Hide blue count** mutes the System & App Protection Override Live Activity for the apps currently listed by macOS. A new app can bring the count back. Use the [shell commands](#shell-commands) to select individual apps.
 - **Hide small icon** changes the fallback icon setting once for all apps. The switch represents the saved request. macOS may recreate the icon after unlock. Turning it off also stops the helper.
@@ -52,7 +53,7 @@ The window, terminal menu and shell commands share settings and undo history. Cl
 | `badgefold icon hide` | Hide the small icon once for all apps. This does not enable the helper. |
 | `badgefold icon keep --dry-run` | Check existing access without opening a dialog, starting the helper or changing settings. |
 | `badgefold icon keep` | Start the login helper with existing access. The helper confirms access independently. |
-| `badgefold icon keep --prompt` | Allow a macOS dialog to approve the Control Center preferences file if needed. |
+| `badgefold icon keep --prompt` | Let macOS ask you to approve the Control Center file for the helper. The helper needs its own approval, even if Terminal already has access. |
 | `badgefold icon stop` | Stop the helper and forget saved access without opening a dialog. Leave the last icon setting in place. |
 | `badgefold restore` | Undo recorded changes to the blue count. |
 | `badgefold icon restore` | Disable the helper, forget saved access and restore the original icon setting. |
@@ -71,7 +72,7 @@ The helper has its own version. Upgrading or reinstalling BadgeFold leaves the i
 
 ### Updating the helper
 
-If `badgefold status` recommends a helper update, turn **Reapply after unlock** off and back on in the updated app, or run the following commands with the updated CLI. Stopping keeps the last icon setting and undo history, but forgets the saved file approval. You may need to approve the file again.
+If `badgefold status` recommends a helper update, turn **Reapply after unlock** off and back on in the updated app, or run the following commands with the updated CLI. Stopping keeps the last icon setting and undo history, but forgets the saved file approval, so macOS asks for the file again.
 
 ```sh
 badgefold icon stop
@@ -94,7 +95,7 @@ To turn it off and undo the icon change, run `badgefold icon restore`. If access
 
 ## Permissions
 
-Opening BadgeFold does not request special access. For a change that needs permission, press **P** on the terminal review screen or choose **Review File…** in the window to open the macOS dialog. Check the preselected file and click **Allow** or **Cancel**. BadgeFold never asks for a folder, Full Disk Access, Accessibility control or Screen Recording.
+Opening BadgeFold does not request special access. For a change that needs permission, press **Return** on the terminal review screen, or click **Hide Badge** or **Review File…** in the window. Check the preselected file in the macOS dialog and click **Allow** or **Cancel**. BadgeFold never asks for a folder, Full Disk Access, Accessibility control or Screen Recording.
 
 In scripts, protected changes without access return exit code **77**. To allow a dialog for one command, run, for example, `badgefold hide --prompt`. Cancelling the dialog returns **130**. Only use `--prompt` with a local desktop session.
 
@@ -103,12 +104,15 @@ In scripts, protected changes without access return exit code **77**. To allow a
 | Hide blue count | `~/Library/Preferences/com.apple.universalaccess.plist` |
 | Hide small icon and Reapply after unlock | `~/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist` |
 
-One-time changes do not save access. **Reapply after unlock** can save a security-scoped bookmark for the Control Center file so the helper can use it again. Both `icon stop` and `icon restore` forget the bookmark.
+BadgeFold doesn’t save access for one-time changes, but macOS may remember it for the app you started BadgeFold from, such as Terminal. **Reapply after unlock** can save a security-scoped bookmark for the Control Center file so the helper can use it again. Both `icon stop` and `icon restore` forget the bookmark.
 
 If you approved a folder in an earlier version, BadgeFold tries to narrow that approval to the file. It also tries to refresh the bookmark if macOS replaces the file. If either step fails, the helper pauses without opening a dialog. Choose **Renew access** to approve the file. BadgeFold never falls back to asking for the folder.
 
 ## If the badge stays visible
 
+- **Nothing changed after setup.** Open the window with `badgefold --gui` and click **Hide Badge** again. Click **Allow** in both macOS dialogs without choosing another file. Cancelling either one stops the setup.
+- **Homebrew or BadgeFold asks for macOS 27.3.** Update in System Settings → General → Software Update, then install again.
+- **macOS says it can’t verify BadgeFold.** This happens with a copy of the app that was sent to you or downloaded in a browser. Delete it and use the [install instructions](../README.md#install).
 - **The count came back.** An app marked Enabled can trigger the count for all active apps, including ones marked Muted. Review new apps or refresh if all are muted.
 - **The small icon flashes during normal use.** Helper 1.0.0 could briefly enable the icon when a menu bar process restarted. [Update the helper](#updating-the-helper) to 1.0.1 or later. Routine checks now leave a hidden icon alone and repair a missing entry directly. The icon can still appear briefly at login, wake or unlock.
 - **The icon came back.** The one-time setting can reset after login. For ongoing use, [enable the helper](#keep-the-small-icon-hidden). If it is already enabled, check `badgefold status`. The setting is experimental. The icon can appear while macOS saves the preference, which may take several seconds.

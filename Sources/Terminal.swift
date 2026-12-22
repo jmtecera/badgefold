@@ -50,7 +50,7 @@ struct Screen {
     }
 
     func render(_ menu: Menu) -> String {
-        if columns < 30 || lines < 9 { return "Resize terminal · q quits" }
+        if columns < 30 || lines < 9 { return "Resize terminal, q quits" }
         let width = min(54, columns - 4)
         let blue = "1;38;5;75", orange = "38;5;209", dim = "38;5;245"
         let rule = paint(String(repeating: "─", count: width), dim)
@@ -68,10 +68,10 @@ struct Screen {
             output.append("  " + Screen.fit(step.detail, width: width - 2))
             output.append("  " + paint(Screen.fit(step.note, width: width - 2), dim))
             if step.needsAccess {
-                help = compact ? "p Open dialog  Esc Back" : "p Open permission dialog   Esc Back"
-            } else {
-                help = "↵ Apply   Esc Back"
+                output.append("  " + Screen.fit(compact ? "Then click Allow." : "macOS will ask next. Click Allow in its dialog.",
+                                                width: width - 2))
             }
+            help = (step.needsAccess ? "↵ Continue" : "↵ Apply") + "   Esc Back"
         } else {
             let rows = menu.rows
             let limit = min(10, lines - topMargin - 4 - (menu.notice.isEmpty ? 0 : 1))

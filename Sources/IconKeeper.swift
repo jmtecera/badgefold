@@ -158,10 +158,13 @@ struct IconKeeper {
     let store: HelperStore?
     let previousFile: URL?
     let retirePrevious: () throws -> Void
+    // Opens the macOS file dialog from the helper itself.
+    let approve: (() throws -> Data)?
 
     init(file: URL, install: @escaping (UUID) throws -> Void, uninstall: @escaping () throws -> Void,
          hasLegacyJob: @escaping () -> Bool = { false }, store: HelperStore? = nil,
-         previousFile: URL? = nil, retirePrevious: @escaping () throws -> Void = {}) {
+         previousFile: URL? = nil, retirePrevious: @escaping () throws -> Void = {},
+         approve: (() throws -> Data)? = nil) {
         self.file = file
         self.install = install
         self.uninstall = uninstall
@@ -169,6 +172,7 @@ struct IconKeeper {
         self.store = store
         self.previousFile = previousFile
         self.retirePrevious = retirePrevious
+        self.approve = approve
     }
 
     init(library: URL, directory: URL) {
@@ -185,7 +189,7 @@ struct IconKeeper {
             }
             try helper.remove()
         }, hasLegacyJob: { job.hasLegacyJob }, store: helper, previousFile: old,
-            retirePrevious: { try job.retire(old) })
+            retirePrevious: { try job.retire(old) }, approve: { try helper.approve() })
     }
 
     // The old worker must never be able to consume the new worker's opt-in.
@@ -271,6 +275,8 @@ extension BadgeFold {
 
     // An approval created by the helper may be opaque to the UI. Only
     // reuse it for that same helper. A foreground restore is a separate grant.
+    // macOS treats the helper as another app: without this bookmark it needs its
+    // own approval, even when BadgeFold or Terminal can already open the file.
     var helperBookmark: Data? {
         guard let keeper, keeper.mode != .needsAccess, keeper.currentFile == keeper.file,
               let session = try? IconSession.load(keeper.file),

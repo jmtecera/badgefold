@@ -22,15 +22,17 @@ The test suites use temporary settings. The terminal suite uses Python 3 and a p
 
 `make test-stable` checks the signed helper against a disposable Homebrew Cellar and support directory. It covers upgrade, cleanup, reinstallation, tampered files and removal without registering a login item. For a live process check, `make test-helper` loads and unloads a temporary job against synthetic preferences in a logged-in macOS session.
 
+**Test the first run in a new macOS user account.** macOS remembers earlier approvals for your terminal and for BadgeFold, so in your own account a change can work without the dialogs that everyone else sees.
+
 The build signs the embedded `BadgeFold Helper.app` in `BadgeFold.app/Contents/Helpers/` before signing the main app. The helper has its own version in `Helper/Info.plist` and `HelperStore.revision`. Update both when changing the helper. Keep its installation path and launch agent label (`com.github.jmtecera.badgefold.helper.reapply`) stable. The per-user directory contains `helper-session.json` for the opt-in and `helper.sha256` for verification. Keep these files private.
 
 Keep the terminal menu as the interactive default and the Eclipse window available through `--gui` and Finder. Check that each interface reflects changes from the other after a refresh. Keep the blue count separate from the small icon and its optional login helper.
 
-Only **P** on a terminal review screen, an explicit confirmation in the window or `--prompt` may open a macOS picker. Scope every approval to one file. The helper may remember the Control Center file but must never request or monitor its parent folder. Cover bookmark renewal, migration from older folder approvals and loss of access. If access expires, pause and offer **Renew access**. Update the [guide](docs/guide.md) for any new commands or controls.
+Only **Return** or **P** on a terminal review that announces the dialog, an explicit confirmation in the window or `--prompt` may open a macOS picker. If access is lost after a review that didn’t announce one, fail instead of opening it. Scope every approval to one file. macOS approves the helper separately, so never assume it can open a file because BadgeFold or Terminal can. The helper may remember the Control Center file but must never request or monitor its parent folder. Cover bookmark renewal, migration from older folder approvals and loss of access. If access expires, pause and offer **Renew access**. Update the [guide](docs/guide.md) for any new commands or controls.
 
 ## Building a bottle
 
-Use an Apple silicon Mac running macOS 27, with Homebrew 7, Python 3 and Swift installed. The build targets macOS 27.0 so GitHub's hosted Mac can test the executable. The app checks for 27.3 before touching live preferences.
+Use an Apple silicon Mac running macOS 27, with Homebrew 7, Python 3 and Swift installed. The build targets macOS 27.0 so GitHub's hosted Mac can test the executable. The app checks for 27.3 before touching live preferences, and the formula refuses to install on anything older. The release script lifts the formula’s check so an older 27.x host can still build and test the bottle.
 
 - `make release` runs the tests and builds the source ZIP and bottle in an isolated Homebrew prefix. The script uses a private directory under `/Users/Shared` to keep personal paths out of the package. Homebrew may download metadata and its own build dependencies.
 - `make archive` creates `dist/badgefold.zip`, a separate snapshot of the complete project for review. It includes the workflow and formula.

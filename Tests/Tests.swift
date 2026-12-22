@@ -205,6 +205,43 @@ struct Tests {
         try check("current helper needs no reinstall", !store.needsUpdate)
     }
 
+    // On a new Mac, people often approve the small icon first and the helper after.
+    // The first approval belongs to BadgeFold or Terminal. The helper needs its own.
+    static func testHelperApproval(_ root: URL, _ tool: BadgeFold) throws {
+        let file = root.appendingPathComponent("separate.json")
+        let grant = Data([4, 2])
+        var asked = 0
+        var refuse = true
+        var client = tool
+        client.hasAccess = { _ in true }
+        client.keeper = IconKeeper(file: file, install: { id in
+            guard var session = try IconSession.load(file), session.id == id else { throw Problem("Missing opt-in") }
+            session.mode = session.bookmark == grant ? .active : .needsAccess
+            session.pid = getpid()
+            try session.save(to: file)
+        }, uninstall: {}, approve: {
+            asked += 1
+            if refuse { throw Problem("Cancelled", code: 130) }
+            return grant
+        })
+        var ui = try Menu(client)
+        for key in [Key.down, .down, .down, .enter] { _ = try ui.handle(key) }
+        try check("terminal access is never presented as helper access", ui.steps.first?.args == ["icon", "keep"] &&
+                  ui.steps.first?.needsAccess == true && asked == 0)
+        try check("preview says the helper needs its own approval",
+                  try client.run(Command(["icon", "keep", "--dry-run"])).contains("own approval") && asked == 0)
+        try rejected("cancelled helper approval is reported") { try client.run(Command(["icon", "keep", "--prompt"])) }
+        try check("cancelled helper approval leaves login off", asked == 1 && client.iconMode == .off &&
+                  !FileManager.default.fileExists(atPath: file.path))
+        refuse = false
+        try client.run(Command(["icon", "keep", "--prompt"]))
+        try check("the helper asks for its own file even when the terminal already has it",
+                  asked == 2 && client.iconMode == .active && client.helperBookmark == grant)
+        try client.run(Command(["icon", "keep", "--prompt"]))
+        try check("an active helper never asks again", asked == 2)
+        try client.run(Command(["icon", "stop"]))
+    }
+
     static func main() throws {
         try testIconChecks()
         try testDelayedWrites()
@@ -245,6 +282,7 @@ struct Tests {
         try testLoginUpgrade(root, tool)
         try testStableHandoff(root, tool)
         try testHelperUpdate(root, tool)
+        try testHelperApproval(root, tool)
         func run(_ args: String...) throws {
             let prompt = args.contains("--dry-run") ? [] : ["--prompt"]
             try tool.run(Command(args + prompt))
@@ -262,14 +300,18 @@ struct Tests {
         try check("control characters in labels are inert", !Screen.fit("abc\u{1b}]foo", width: 10).contains("\u{1b}"))
         try press([.up], &ui)
         try check("selection wraps", ui.cursor == ui.rows.count - 1)
-        try press([.down, .enter, .enter], &ui)
-        try check("Return cannot open a permission dialog", ui.page == .review && requests.isEmpty && refreshed == 0)
-        try check("review identifies the explicit permission key", plain.render(ui).contains("p Open permission dialog"))
+        try press([.down, .enter], &ui)
+        try check("a review comes before any permission dialog", ui.page == .review && requests.isEmpty && refreshed == 0)
+        try check("review says what macOS asks and which key continues",
+                  plain.render(ui).contains("Click Allow in its dialog.") && plain.render(ui).contains("↵ Continue") &&
+                  compact.render(ui).contains("Then click Allow.") && compact.render(ui).contains("Esc Back"))
+        try press([.space, .other], &ui)
+        try check("other keys never open a dialog", ui.page == .review && requests.isEmpty)
         try press([.back, .prompt], &ui)
         try check("cancel and stray P leave settings alone", ui.page == .home && requests.isEmpty)
         try press([.down, .down, .enter, .space, .enter], &ui)
         try check("review just the marked app", ui.steps.first?.args == ["hide", "org.sample.one"])
-        try press([.back, .up, .enter, .enter], &ui)
+        try press([.back, .up, .enter], &ui)
         try check("keep review names a single file on compact terminals",
                   ui.steps.first?.args == ["icon", "keep"] && compact.render(ui).contains("One Control Center file") && requests.isEmpty)
         try press([.back], &ui)
@@ -348,8 +390,7 @@ struct Tests {
                   ui.steps.count == 1 && ui.steps.first?.args == ["icon", "hide"] && grants.last == live.file)
         let beforeIcon = requests.count
         try press([.enter], &ui)
-        try check("Return still cannot open the second panel", requests.count == beforeIcon)
-        try press([.prompt], &ui)
+        try check("Return continues to the announced dialog, once", requests.count == beforeIcon + 1)
         try check("hide both from the menu", try MenuItems(menu.read()).allowed == false &&
                   grants.last == menu.file && ui.readOnlyList)
         try press([.up, .enter, .up, .enter, .prompt, .prompt], &ui)
@@ -400,6 +441,16 @@ struct Tests {
         try check("Return applies an approved change without a dialog",
                   direct.page == .home && grants.count == previousGrants && direct.readOnlyList)
         try trusted.run(Command(["restore"]))
+        var hasFile = true
+        var revoked = tool
+        revoked.hasAccess = { _ in hasFile }
+        var surprise = try Menu(revoked)
+        try press([.enter], &surprise)
+        hasFile = false
+        try press([.enter], &surprise)
+        try check("access lost after a review never opens an unannounced dialog",
+                  try grants.count == previousGrants && Activity(live.read()).hidden == ["prior", "later"] &&
+                  surprise.page == .home && surprise.notice.contains("approval"))
         try trusted.run(Command(["hide", "--dry-run"]))
         try check("preview with prior access makes no changes", try Activity(live.read()).hidden == ["prior", "later"] && grants.count == previousGrants)
         try trusted.run(Command(["hide"]))
@@ -462,9 +513,11 @@ struct Tests {
         try press([.down, .down, .down, .enter], &helper)
         try check("TUI offers renewal, restore and stop", helper.page == .helper &&
                   helper.rows.map(\.label) == ["Renew access", "Stop & restore icon", "Stop only"])
-        try press([.enter, .enter], &helper)
-        try check("Return cannot renew access automatically", helper.steps.first?.needsAccess == true &&
-                  helper.steps.first?.args == ["icon", "keep"] && blocked.iconMode == .needsAccess)
+        let beforeReview = requests.count
+        try press([.enter], &helper)
+        try check("renewal is reviewed before any dialog", helper.steps.first?.needsAccess == true &&
+                  helper.steps.first?.args == ["icon", "keep"] && blocked.iconMode == .needsAccess &&
+                  requests.count == beforeReview)
         try press([.back, .down, .down, .down, .enter, .up, .enter], &helper)
         try check("stopping from the TUI needs no file access",
                   helper.steps.first?.args == ["icon", "stop"] && helper.steps.first?.needsAccess == false)

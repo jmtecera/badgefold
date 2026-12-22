@@ -137,15 +137,14 @@ struct Menu {
             return Step(args: args, title: "Stop icon helper?", detail: "Disables login helper.",
                         note: "Keeps icon setting.", needsAccess: false)
         }
-        let target = icon ? tool.menu.file : tool.activity.file
-        let saved = icon && ((action == "keep" && tool.helperBookmark != nil) || tool.hasSavedIconAccess)
-        let needsAccess = (action == "keep" && iconMode == .needsAccess) || (!saved && !tool.hasAccess(target))
         if action == "keep" {
-            let access = needsAccess ? "One Control Center file" : (saved ? "Saved file approval" : "Uses existing access")
-            return Step(args: args, title: "Keep hidden at login?", detail: access,
-                        note: saved || needsAccess ? "Access until stopped." : "No new approval.",
-                        needsAccess: needsAccess)
+            let saved = tool.helperBookmark != nil
+            return Step(args: args, title: "Keep hidden at login?",
+                        detail: saved ? "Saved file approval" : "One Control Center file",
+                        note: "Access until stopped.", needsAccess: !saved)
         }
+        let target = icon ? tool.menu.file : tool.activity.file
+        let needsAccess = !tool.hasAccess(target) && !(icon && tool.hasSavedIconAccess)
         if icon && action == "restore" && iconMode != .off {
             return Step(args: args, title: "Stop & restore icon?", detail: "Disables login helper.",
                         note: "Restores icon setting.", needsAccess: needsAccess)
@@ -163,11 +162,12 @@ struct Menu {
         cursor = 0
     }
 
-    // Each protected step needs a fresh P key. Return never opens a panel,
-    // even if access is revoked between reviewing and applying a change.
+    // Return continues every review. P also works when a dialog comes next.
+    // A panel only opens after a review that announced it: if access is revoked
+    // before a change is applied, the change fails and the next review says so.
     private mutating func apply(_ key: Key) throws {
         guard let current = steps.first,
-              key == (current.needsAccess ? .prompt : .enter) else { return }
+              key == .enter || (key == .prompt && current.needsAccess) else { return }
         let args = current.args + (current.needsAccess ? ["--prompt"] : [])
         do {
             let result = try tool.run(Command(args))
