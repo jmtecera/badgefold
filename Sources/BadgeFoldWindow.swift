@@ -111,6 +111,15 @@ private struct BadgeFoldView: View {
                                     "Hiding the badge leaves app permissions unchanged. The optional login helper remembers only the Control Center file.") {
                             Button("Done") { model.showingInfo = false }.keyboardShortcut(.cancelAction)
                         }
+                    } else if model.offersSetup {
+                        explanation("Hide the app control badge?", model.setupMessage) {
+                            if model.busy != nil { ProgressView().controlSize(.small) }
+                            Button("Options") { model.showingSwitches = true }
+                            Button("Hide Badge") { model.setUp() }
+                                .buttonStyle(ActionButton(primary: true))
+                                .keyboardShortcut(.defaultAction)
+                        }
+                        .disabled(model.busy != nil)
                     } else {
                         VStack(spacing: 0) {
                             row(.count)
@@ -273,6 +282,21 @@ final class BadgeFoldWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.busy == nil ? .terminateNow : .terminateCancel
     }
 
+    private static func render(_ window: NSWindow, to target: URL) throws {
+        guard let view = window.contentView?.superview else { throw Problem("Missing window") }
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2),
+                                         pixelsHigh: Int(view.bounds.height * 2), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
+            throw Problem("Missing bitmap")
+        }
+        rep.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: target)
+    }
+
     // Render a window against isolated fixture data. No protected preferences,
     // screen capture permission, helper registration or real user history.
     static func selfTest() throws {
@@ -305,19 +329,7 @@ final class BadgeFoldWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         func snapshot(_ name: String) throws {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.32))
             guard let dest = ProcessInfo.processInfo.environment["BADGEFOLD_PREVIEW_DIR"] else { return }
-            guard let view = window.contentView?.superview else { throw Problem("Missing window") }
-            view.layoutSubtreeIfNeeded()
-            view.displayIfNeeded()
-            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2),
-                                             pixelsHigh: Int(view.bounds.height * 2), bitsPerSample: 8,
-                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
-                throw Problem("Missing bitmap")
-            }
-            rep.size = view.bounds.size
-            view.cacheDisplay(in: view.bounds, to: rep)
-            let target = URL(fileURLWithPath: dest).appendingPathComponent(name + ".png")
-            try rep.representation(using: .png, properties: [:])?.write(to: target)
+            try render(window, to: URL(fileURLWithPath: dest).appendingPathComponent(name + ".png"))
         }
         try snapshot("home")
         guard window.isOpaque, window.toolbar == nil else { throw Problem("Unexpected translucent window or toolbar") }
@@ -388,5 +400,77 @@ final class BadgeFoldWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard window.frame.size == NSSize(width: 320, height: 226) else { throw Problem("Window size") }
         print("PASS compact native window, \(window.frame.size)")
+        window.orderOut(nil)
+        try testSetup(folder.appendingPathComponent("new-mac"), clients: data)
+    }
+
+    // A Mac where nothing was ever approved. The app and the helper each have to ask.
+    private static func testSetup(_ folder: URL, clients: Data) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let blue = folder.appendingPathComponent("blue.plist"), menu = folder.appendingPathComponent("menu.plist")
+        try pack(["DisplayInUseState": clients]).write(to: blue)
+        try pack([String: String]()).write(to: menu)
+        let session = folder.appendingPathComponent("helper.json")
+        var asked: [String] = []
+        var refuse = ""
+        func ask(_ name: String) throws {
+            asked.append(name)
+            if refuse == name { throw Problem("Cancelled", code: 130) }
+        }
+        var tool = BadgeFold(activity: Preference(file: blue, domain: blue.deletingPathExtension().path, key: hiddenKey),
+                             menu: Preference(file: menu, domain: menu.deletingPathExtension().path, key: trackedKey),
+                             journal: folder.appendingPathComponent("undo.json"),
+                             authorize: { url, _ in try ask(url.lastPathComponent); return url },
+                             refresh: {}, hasAccess: { _ in false })
+        tool.keeper = IconKeeper(file: session, install: { _ in
+            guard var started = try IconSession.load(session), started.bookmark == Data([7]) else {
+                throw Problem("The helper started without its own approval")
+            }
+            started.mode = .active
+            started.pid = getpid()
+            try started.save(to: session)
+        }, uninstall: {}, approve: { try ask("helper"); return Data([7]) })
+        let controller = BadgeFoldWindow(tool)
+        let model = controller.model
+        func finish() throws {
+            let end = Date(timeIntervalSinceNow: 10)
+            while model.busy != nil && Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03)) }
+            if model.busy != nil || model.problem != nil { throw Problem(model.problem ?? "Setup timed out") }
+        }
+        guard model.offersSetup, model.setupMessage.contains("Allow both times"), asked.isEmpty else {
+            throw Problem("Missing one-button setup")
+        }
+        print("PASS a new Mac offers one button and says macOS will ask twice")
+        if let dest = ProcessInfo.processInfo.environment["BADGEFOLD_PREVIEW_DIR"] {
+            let window = controller.makeWindow()
+            window.setFrameOrigin(NSPoint(x: -12000, y: -12000))
+            window.makeKeyAndOrderFront(nil)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.32))
+            try render(window, to: URL(fileURLWithPath: dest).appendingPathComponent("setup.png"))
+            window.orderOut(nil)
+        }
+        refuse = "blue.plist"
+        model.setUp()
+        try finish()
+        guard asked == ["blue.plist"], model.offersSetup else { throw Problem("Cancelling did not stop the setup") }
+        print("PASS cancelling the first dialog changes nothing and offers the button again")
+        refuse = "helper"
+        model.setUp()
+        try finish()
+        guard model.isOn(.count), !model.isOn(.keep), !model.offersSetup else { throw Problem("Unexpected partial setup") }
+        print("PASS cancelling the second dialog keeps the count hidden and shows the switches")
+        model.change(.count, on: false)
+        model.approve()
+        try finish()
+        guard !model.isOn(.count), !model.offersSetup else { throw Problem("The switches closed while in use") }
+        print("PASS turning the last switch off keeps the switches open")
+        model.showingSwitches = false
+        (asked, refuse) = ([], "")
+        model.setUp()
+        try finish()
+        guard asked == ["blue.plist", "helper"], BadgeSetting.allCases.allSatisfy(model.isOn) else {
+            throw Problem("Setup asked for \(asked)")
+        }
+        print("PASS one button hides both with two approvals")
     }
 }

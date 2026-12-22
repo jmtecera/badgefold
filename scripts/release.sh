@@ -27,6 +27,8 @@ work=$(mktemp -d /Users/Shared/.badgefold-release.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_DEVELOPER=1
 export HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_AUTOREMOVE=1 HOMEBREW_NO_ENV_HINTS=1
+# GitHub's build machine can be older than the macOS that BadgeFold needs.
+export HOMEBREW_BADGEFOLD_RELEASE_BUILD=1
 original=$(brew --repository)
 prefix="$work/brew"
 git clone --quiet --shared "$original" "$prefix"
@@ -50,6 +52,19 @@ git init -q -b main "$tapdir"
 git -C "$tapdir" remote add origin "https://github.com/$repo.git"
 recipe="$tapdir/Formula/badgefold.rb"
 cat > "$recipe" <<RUBY
+# Homebrew only compares major versions. BadgeFold can't run on 27.0 to 27.2.
+# Only scripts/release.sh sets the variable, to build and test on an older 27.x.
+class BadgefoldMacosRequirement < Requirement
+  fatal true
+  satisfy(build_env: false) do
+    MacOS.full_version >= "27.3" || ENV.key?("HOMEBREW_BADGEFOLD_RELEASE_BUILD")
+  end
+
+  def message
+    "BadgeFold needs macOS 27.3 or later. Update in System Settings > General > Software Update."
+  end
+end
+
 class Badgefold < Formula
   desc "Manage the macOS menu bar app control indicator"
   homepage "https://github.com/$repo"
@@ -59,6 +74,7 @@ class Badgefold < Formula
 
   depends_on arch: :arm64
   depends_on macos: :golden_gate
+  depends_on BadgefoldMacosRequirement
 
   def install
     system "make"
@@ -68,6 +84,8 @@ class Badgefold < Formula
 
   def caveats
     <<~EOS
+      To open BadgeFold, run badgefold --gui.
+
       If you use Reapply after unlock, run badgefold status after upgrading.
       If it recommends a helper update, turn Reapply after unlock off and back on
       in the updated app, or run badgefold icon stop and then badgefold icon keep --prompt.

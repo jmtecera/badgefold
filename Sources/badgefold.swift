@@ -3,7 +3,7 @@ import CoreFoundation
 import Darwin
 import Foundation
 
-let version = "0.6.1"
+let version = "0.6.2"
 let usage = """
 BadgeFold \(version)
 
@@ -313,7 +313,7 @@ struct BadgeFold {
     private func permission(for pref: Preference, command: Command, label: String) throws -> URL? {
         guard !hasAccess(pref.file) else { return nil }
         guard command.prompt else {
-            throw Problem("Access needed. Rerun with --prompt to open the macOS dialog.", code: 77)
+            throw Problem("macOS needs your approval. Add --prompt to this command, then click Allow.", code: 77)
         }
         return try authorize(pref.file, label)
     }
@@ -372,12 +372,12 @@ struct BadgeFold {
         case .help: return usage
         case .status:
             let current = try Activity(activity.read())
-            var lines = ["BadgeFold  \(version)   ·   \(current.apps.count) apps"]
+            var lines = ["BadgeFold  \(version)   |   \(current.apps.count) apps"]
             for id in current.apps.keys.sorted() {
                 let status = current.hidden.contains(id) ? "Muted  " : "Enabled"
                 lines.append("  \(status)  \(current.apps[id]!)  [\(id)]")
             }
-            lines.append("Saved for undo: \(undo.added.count) apps   ·   Icon: \(undo.icon == nil ? "unmanaged" : "hide requested")")
+            lines.append("Saved for undo: \(undo.added.count) apps   |   Icon: \(undo.icon == nil ? "unmanaged" : "hide requested")")
             let mode = iconMode
             lines.append("Keep icon hidden: " + (mode == .needsAccess ? "needs access" : mode.rawValue))
             if keeper?.store?.needsUpdate == true {
@@ -418,7 +418,7 @@ struct BadgeFold {
                     return "Saved Control Center approval is available. The helper verifies access at startup."
                 }
                 if hasAccess(menu.file) {
-                    return "This terminal has access. The login helper verifies its own access at startup."
+                    return "This terminal has access. The login helper needs its own approval, so add --prompt."
                 }
                 return "Control Center file approval needed. No dialog opened or settings changed."
             }
@@ -435,18 +435,9 @@ struct BadgeFold {
                 try keeper.start(bookmark: bookmark)
                 return "Resuming icon helper."
             }
-            if let store = keeper.store, command.prompt &&
-                (keeper.mode == .needsAccess || (!hasAccess(menu.file) && !hasSavedIconAccess)) {
-                // Create the bookmark in the process that will reopen it at login.
-                let created = try store.install()
-                let grant: Data
-                do {
-                    grant = try store.run(["authorize"])
-                    guard !grant.isEmpty else { throw Problem("No file approval was returned.", code: 77) }
-                } catch {
-                    if created { try? store.remove() }
-                    throw error
-                }
+            // Access held by this app or terminal never carries over to the helper.
+            if command.prompt, let approve = keeper.approve {
+                let grant = try approve()
                 // After registration starts macOS may need the app in place
                 // while the user reviews its background permission.
                 try keeper.start(bookmark: grant)
@@ -627,11 +618,13 @@ enum Consent {
         let panel = NSOpenPanel()
         panel.title = "BadgeFold"
         panel.prompt = "Allow"
+        // Most people have never seen these files, so say that nothing needs choosing.
+        let ready = "BadgeFold: \(action)\nThe right file is already selected. Click Allow "
         if action == "Keep Icon Hidden" {
-            panel.message = "BadgeFold · Keep Icon Hidden\nAllow BadgeFold to remember this Control Center file so it can reapply the icon setting after unlock."
+            panel.message = ready + "so BadgeFold can remember this Control Center file and hide the small icon again after unlock."
         } else {
             let setting = target.lastPathComponent == "group.com.apple.controlcenter.plist" ? "small icon" : "blue count"
-            panel.message = "BadgeFold · \(action)\nAllow this file to update the \(setting) once. Access won’t be saved."
+            panel.message = ready + "to change the \(setting) setting."
         }
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -675,7 +668,9 @@ struct Main {
                 if command.action == .help { print(usage); return }
             }
             guard getuid() != 0 else { throw Problem("Run badgefold as your own user, without sudo.") }
-            guard #available(macOS 27.3, *) else { throw Problem("BadgeFold needs macOS 27.3 or later.") }
+            guard #available(macOS 27.3, *) else {
+                throw Problem("BadgeFold needs macOS 27.3 or later. Update in System Settings > General > Software Update.")
+            }
             // Ask Launch Services to focus an existing window or launch the app.
             // A shell command should return immediately and leave Terminal usable.
             if case .window = launch, !fromFinder, let binary = Bundle.main.executableURL,

@@ -27,6 +27,7 @@ final class WindowModel: ObservableObject {
     let tool: BadgeFold
     @Published var review: Review?
     @Published var showingInfo = false
+    @Published var showingSwitches = false
     @Published var busy: BadgeSetting?
     @Published var problem: String?
     @Published private var countHidden = false
@@ -74,9 +75,32 @@ final class WindowModel: ObservableObject {
         }
     }
 
+    // Offer the whole job behind one button until something is hidden
+    // or the individual switches are opened.
+    var offersSetup: Bool {
+        !showingSwitches && !apps.isEmpty && !BadgeSetting.allCases.contains(where: isOn)
+    }
+
+    var setupMessage: String {
+        let twice = !tool.hasAccess(tool.activity.file) && tool.helperBookmark == nil
+        return "This hides the blue count and the small icon, so you won’t see when an app controls your Mac. " +
+            "A login helper keeps the icon hidden after unlock. " +
+            (twice ? "macOS will ask twice: click Allow both times." : "If macOS asks, click Allow.")
+    }
+
+    // The helper hides the icon as well as keeping it hidden. The count and the
+    // helper are the only approvals needed, one file each.
+    func setUp() {
+        guard canRefresh, offersSetup else { return }
+        perform(["hide"] + apps + ["--prompt"], .count) { [weak self] in
+            self?.perform(["icon", "keep", "--prompt"], .keep)
+        }
+    }
+
     // No work is dispatched from the view's body or an implicit toggle binding.
     func change(_ item: BadgeSetting, on: Bool) {
         guard busy == nil else { return }
+        showingSwitches = true
         problem = nil
         read()
         guard problem == nil else { return }
@@ -129,8 +153,8 @@ final class WindowModel: ObservableObject {
     private func request(_ args: [String], _ item: BadgeSetting, title: String, message: String, confirm: Bool = false) {
         let icon = item != .count
         let file = icon ? tool.menu.file : tool.activity.file
-        let saved = icon && ((item == .keep && tool.helperBookmark != nil) || tool.hasSavedIconAccess)
-        let needsGrant = (item == .keep && mode == .needsAccess) || (!tool.hasAccess(file) && !saved)
+        let needsGrant = item == .keep ? tool.helperBookmark == nil :
+            !tool.hasAccess(file) && !(icon && tool.hasSavedIconAccess)
         if needsGrant {
             let reason = item == .keep ? "It saves access to one Control Center file until you turn this off." :
                 "Allow one change to " + (icon ? "the Control Center file." : "the Live Activity settings file.")
@@ -156,7 +180,7 @@ final class WindowModel: ObservableObject {
         if isOn(.count) { tool.refresh() }
     }
 
-    private func perform(_ arguments: [String], _ item: BadgeSetting) {
+    private func perform(_ arguments: [String], _ item: BadgeSetting, then next: (() -> Void)? = nil) {
         guard busy == nil else { return }
         busy = item
         let service = tool
@@ -169,7 +193,7 @@ final class WindowModel: ObservableObject {
                 self.read(checkIcon: item != .count)
                 if case .failure(let error) = result {
                     if (error as? Problem)?.code != 130 { self.problem = error.localizedDescription }
-                }
+                } else { next?() }
             }
         }
     }

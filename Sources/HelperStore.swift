@@ -162,6 +162,19 @@ extension HelperStore {
         return data
     }
 
+    // Create the bookmark in the process that will reopen it at login.
+    func approve() throws -> Data {
+        let created = try install()
+        do {
+            let grant = try run(["authorize"])
+            guard !grant.isEmpty else { throw Problem("No file approval was returned.", code: 77) }
+            return grant
+        } catch {
+            if created { try? remove() }
+            throw error
+        }
+    }
+
     func ownsProcess(_ pid: pid_t) -> Bool {
         var buffer = [CChar](repeating: 0, count: 4096)
         let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
