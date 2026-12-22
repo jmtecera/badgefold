@@ -14,13 +14,13 @@ end
 class Badgefold < Formula
   desc "Manage the macOS menu bar app control indicator"
   homepage "https://github.com/jmtecera/badgefold"
-  url "https://github.com/jmtecera/badgefold/releases/download/v0.6.2/badgefold-0.6.2.zip"
-  sha256 "e94ef0f9fa359a22241e7a309b5f31bdf0f658a8f726c10a4a7537c875b3aa4c"
+  url "https://github.com/jmtecera/badgefold/releases/download/v0.6.3/badgefold-0.6.3.zip"
+  sha256 "6ade689fde18088700c2d0dc40a3972671c3908e2a5b88fcca45deb3a1c58e26"
   license "MIT"
 
   bottle do
-    root_url "https://github.com/jmtecera/badgefold/releases/download/v0.6.2"
-    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "99f8bc3e6441dea40af29ea9faaca050ac2c12710cc948400a9f1d0900d0db0f"
+    root_url "https://github.com/jmtecera/badgefold/releases/download/v0.6.3"
+    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "4d86fd671f17904a091c859fa723534025c0a5c6de9e8bb7068ed9c7e5e14e3d"
   end
 
   depends_on arch: :arm64
@@ -37,9 +37,9 @@ class Badgefold < Formula
     <<~EOS
       To open BadgeFold, run badgefold --gui.
 
-      If you use Reapply after unlock, run badgefold status after upgrading.
-      If it recommends a helper update, turn Reapply after unlock off and back on
-      in the updated app, or run badgefold icon stop and then badgefold icon keep --prompt.
+      If you use Reapply after unlock, open BadgeFold after upgrading. If Update
+      appears next to that switch, click it. From Terminal, run badgefold status
+      and follow its steps.
 
       If you enable the login helper, run badgefold icon stop before brew uninstall badgefold.
     EOS
