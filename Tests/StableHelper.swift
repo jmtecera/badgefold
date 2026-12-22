@@ -25,6 +25,16 @@ struct StableHelperTest {
         return value.uint64Value
     }
 
+    static func codesign(_ args: [String]) throws -> Bool {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        task.arguments = args
+        task.standardError = FileHandle.nullDevice
+        try task.run()
+        task.waitUntilExit()
+        return task.terminationStatus == 0
+    }
+
     static func checkPackage(_ store: HelperStore) throws {
         let info = store.app.appendingPathComponent("Contents/Info.plist")
         let agent = store.app.appendingPathComponent("Contents/Library/LaunchAgents/\(identifier).reapply.plist")
@@ -45,12 +55,7 @@ struct StableHelperTest {
                    job["ProgramArguments"] as? [String] == ["BadgeFoldHelper", "icon", "watch"] &&
                    store.executable.path == store.app.appendingPathComponent(executablePath).path &&
                    store.executable.resolvingSymlinksInPath().path == store.executable.path)
-        let verify = Process()
-        verify.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        verify.arguments = ["--verify", "--strict", store.app.path]
-        try verify.run()
-        verify.waitUntilExit()
-        try expect("copied bundle retains its signature", verify.terminationStatus == 0)
+        try expect("copied bundle retains its signature", try codesign(["--verify", "--strict", store.app.path]))
     }
 
     static func checkVersion(_ store: HelperStore) throws {
@@ -133,6 +138,22 @@ struct StableHelperTest {
         try store.verifyInstalled()
         try store.remove()
         try expect("repeated removal keeps undo data", try Data(contentsOf: undo) == original)
+
+        // An upgrade leaves the older helper in place until someone asks to update it.
+        let older = root.appendingPathComponent("Older.app")
+        try fm.copyItem(at: payload, to: older)
+        let olderInfo = older.appendingPathComponent("Contents/Info.plist")
+        var previous = try unpack(Data(contentsOf: olderInfo)) as? Dict ?? [:]
+        previous["CFBundleVersion"] = "1.0.0"
+        try pack(previous).write(to: olderInfo, options: .atomic)
+        try expect("the older helper is signed", try codesign(["--force", "--sign", "-", "--timestamp=none", older.path]))
+        try expect("the older helper installs", try HelperStore(directory: support, payload: older).install() && store.needsUpdate)
+        let olderInode = try inode(store.executable)
+        try reject("an older helper is never replaced in place") { _ = try store.install() }
+        try expect("a refused replacement keeps the older helper", try inode(store.executable) == olderInode && store.needsUpdate)
+        try store.remove()
+        try expect("removing it makes room for the current helper", try store.install() && !store.needsUpdate)
+        try store.remove()
 
         let elsewhere = root.appendingPathComponent("Elsewhere.app")
         try fm.copyItem(at: payload, to: elsewhere)

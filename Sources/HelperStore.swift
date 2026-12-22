@@ -23,9 +23,13 @@ struct HelperStore {
 
     // A fixed-location helper stays in place across main app upgrades.
     // Report this separately from migration of the older bundled login item.
-    var needsUpdate: Bool {
-        guard let session = try? IconSession.load(state), let installed = session.registeredVersion else { return false }
-        return installed != Self.revision && fm.fileExists(atPath: app.path)
+    // Read the installed copy, not the session: replacing it clears the session
+    // first, and an interrupted update must still be offered.
+    var needsUpdate: Bool { installedVersion.map { $0 != Self.revision } ?? false }
+
+    private var installedVersion: String? {
+        guard let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")) else { return nil }
+        return ((try? unpack(data)) as? Dict)?["CFBundleVersion"] as? String
     }
 
     static func current(directory: URL) -> Self {
@@ -98,10 +102,7 @@ struct HelperStore {
         let digest = try validate(payload)
         if try exists(app) {
             try verifyInstalled()
-            let metadata = try unpack(Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))) as? Dict
-            guard metadata?["CFBundleVersion"] as? String == Self.revision else {
-                throw Problem(Self.updateInstructions)
-            }
+            guard installedVersion == Self.revision else { throw Problem(Self.updateInstructions) }
             return false
         }
         if try exists(receipt) { throw Problem("The helper is missing. Run badgefold icon stop before retrying.") }

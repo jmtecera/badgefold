@@ -151,8 +151,20 @@ private struct BadgeFoldView: View {
     }
 
     private func row(_ item: BadgeSetting) -> some View {
-        HStack(spacing: 12) {
-            if item == .keep && model.retry {
+        let retry = item == .keep && model.retry
+        let outdated = item == .keep && model.needsUpdate
+        return HStack(spacing: outdated ? 0 : 12) {
+            if outdated {
+                Text(item.rawValue).font(.system(size: 14)).fixedSize()
+                Spacer(minLength: 8)
+                // The switch shows its progress in the same place.
+                if model.busy != item {
+                    Button("Update…") { model.keep() }
+                        .buttonStyle(ActionButton(primary: true))
+                        .fixedSize()
+                        .help("Install the current login helper")
+                }
+            } else if retry {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.rawValue).font(.system(size: 14))
                     Button(model.mode == .needsAccess ? "Renew Access…" : "Retry…") { model.keep() }
@@ -164,7 +176,7 @@ private struct BadgeFoldView: View {
                 .fixedSize()
             }
             Toggle(isOn: Binding(get: { model.isOn(item) }, set: { model.change(item, on: $0) })) {
-                if item != .keep || !model.retry {
+                if !retry && !outdated {
                     Text(item.rawValue)
                         .font(.system(size: 14, weight: .regular))
                 }
@@ -174,6 +186,7 @@ private struct BadgeFoldView: View {
             .accessibilityLabel(item.rawValue)
             .accessibilityHint(item.hint)
             .help(item.hint)
+            .fixedSize(horizontal: outdated, vertical: false)
         }
         .disabled(model.busy != nil)
     }
@@ -405,6 +418,7 @@ final class BadgeFoldWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     // A Mac where nothing was ever approved. The app and the helper each have to ask.
+    // Later, an upgrade of BadgeFold leaves the installed helper outdated.
     private static func testSetup(_ folder: URL, clients: Data) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let blue = folder.appendingPathComponent("blue.plist"), menu = folder.appendingPathComponent("menu.plist")
@@ -413,6 +427,7 @@ final class BadgeFoldWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let session = folder.appendingPathComponent("helper.json")
         var asked: [String] = []
         var refuse = ""
+        var outdated = false
         func ask(_ name: String) throws {
             asked.append(name)
             if refuse == name { throw Problem("Cancelled", code: 130) }
@@ -429,7 +444,14 @@ final class BadgeFoldWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
             started.mode = .active
             started.pid = getpid()
             try started.save(to: session)
-        }, uninstall: {}, approve: { try ask("helper"); return Data([7]) })
+            var undo = try Undo.load(folder.appendingPathComponent("undo.json"))
+            undo.icon = .missingEntry
+            try undo.save(folder.appendingPathComponent("undo.json"))
+        }, uninstall: {
+            asked.append("remove")
+            if refuse == "remove" { throw Problem("Test removal failure") }
+            outdated = false
+        }, approve: { try ask("helper"); return Data([7]) }, needsUpdate: { outdated })
         let controller = BadgeFoldWindow(tool)
         let model = controller.model
         func finish() throws {
@@ -437,18 +459,20 @@ final class BadgeFoldWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
             while model.busy != nil && Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03)) }
             if model.busy != nil || model.problem != nil { throw Problem(model.problem ?? "Setup timed out") }
         }
+        func snapshot(_ name: String) throws {
+            guard let dest = ProcessInfo.processInfo.environment["BADGEFOLD_PREVIEW_DIR"] else { return }
+            let window = controller.makeWindow()
+            window.setFrameOrigin(NSPoint(x: -12000, y: -12000))
+            window.makeKeyAndOrderFront(nil)
+            defer { window.orderOut(nil) }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.32))
+            try render(window, to: URL(fileURLWithPath: dest).appendingPathComponent(name + ".png"))
+        }
         guard model.offersSetup, model.setupMessage.contains("Allow both times"), asked.isEmpty else {
             throw Problem("Missing one-button setup")
         }
         print("PASS a new Mac offers one button and says macOS will ask twice")
-        if let dest = ProcessInfo.processInfo.environment["BADGEFOLD_PREVIEW_DIR"] {
-            let window = controller.makeWindow()
-            window.setFrameOrigin(NSPoint(x: -12000, y: -12000))
-            window.makeKeyAndOrderFront(nil)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.32))
-            try render(window, to: URL(fileURLWithPath: dest).appendingPathComponent("setup.png"))
-            window.orderOut(nil)
-        }
+        try snapshot("setup")
         refuse = "blue.plist"
         model.setUp()
         try finish()
@@ -472,5 +496,72 @@ final class BadgeFoldWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
             throw Problem("Setup asked for \(asked)")
         }
         print("PASS one button hides both with two approvals")
+
+        // The update removes the old helper before macOS asks about the new one.
+        func upgrade(_ mode: IconMode = .active) throws {
+            try IconSession(id: UUID(), bookmark: Data([1]), mode: mode, pid: getpid(), registeredVersion: "1.0.0").save(to: session)
+            (asked, refuse, outdated) = ([], "", true)
+            model.read()
+        }
+        for mode in [IconMode.paused, .needsAccess, .failed, .active] {
+            try upgrade(mode)
+            guard model.needsUpdate, !model.retry, model.isOn(.keep) else { throw Problem("No update offered while \(mode)") }
+        }
+        try snapshot("update")
+        model.keep()
+        guard model.review?.button == "Update", asked.isEmpty else { throw Problem("Missing update review") }
+        try snapshot("update-review")
+        model.review = nil
+        guard model.needsUpdate, model.isOn(.keep), asked.isEmpty else { throw Problem("Cancelling the review changed the helper") }
+        print("PASS an outdated helper offers an update and changes nothing before it is confirmed")
+        func update() throws {
+            model.keep()
+            model.approve()
+            let end = Date(timeIntervalSinceNow: 10)
+            while model.busy != nil && Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03)) }
+            guard model.busy == nil else { throw Problem("Update timed out") }
+        }
+        try update()
+        guard model.problem == nil, asked == ["remove", "helper"], !model.needsUpdate,
+              BadgeSetting.allCases.allSatisfy(model.isOn) else { throw Problem(model.problem ?? "The update ran \(asked)") }
+        print("PASS one confirmation replaces the helper and keeps every setting")
+        try upgrade()
+        refuse = "remove"
+        try update()
+        guard asked == ["remove"], model.problem == "Test removal failure", model.needsUpdate else {
+            throw Problem("A failed removal is not offered again")
+        }
+        (model.problem, refuse) = (nil, "")
+        try update()
+        guard model.problem == nil, !model.needsUpdate, BadgeSetting.allCases.allSatisfy(model.isOn) else {
+            throw Problem(model.problem ?? "Could not finish an interrupted update")
+        }
+        print("PASS an interrupted update can be finished from the same button")
+        try upgrade()
+        refuse = "helper"
+        try update()
+        guard asked == ["remove", "helper"], !model.isOn(.keep), model.isOn(.icon), !model.needsUpdate,
+              model.problem?.contains("Turn on Reapply after unlock") == true else { throw Problem("Missing advice after a declined update") }
+        try snapshot("update-cancelled")
+        (model.problem, refuse) = (nil, "")
+        model.change(.keep, on: true)
+        model.approve()
+        try finish()
+        guard BadgeSetting.allCases.allSatisfy(model.isOn) else { throw Problem("The switch did not finish the update") }
+        print("PASS declining the macOS dialog explains how to finish, and the switch does it")
+        // With nothing else hidden, that switch still has to be on screen.
+        model.change(.count, on: false)
+        model.approve()
+        try finish()
+        try Undo().save(folder.appendingPathComponent("undo.json"))
+        model.showingSwitches = false
+        try upgrade()
+        refuse = "helper"
+        try update()
+        model.problem = nil
+        guard !BadgeSetting.allCases.contains(where: model.isOn), !model.offersSetup else {
+            throw Problem("Declining the update closed the switches")
+        }
+        print("PASS the switches stay open during an update")
     }
 }

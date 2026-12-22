@@ -184,12 +184,14 @@ struct Tests {
     static func testHelperUpdate(_ root: URL, _ tool: BadgeFold) throws {
         let directory = root.appendingPathComponent("support")
         let store = HelperStore(directory: directory, payload: root)
-        try FileManager.default.createDirectory(at: store.app, withIntermediateDirectories: true)
+        let info = store.app.appendingPathComponent("Contents/Info.plist")
+        try check("no helper means no update", !store.needsUpdate)
+        try FileManager.default.createDirectory(at: info.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try pack(["CFBundleVersion": "1.0.0"]).write(to: info)
         var client = tool
         client.keeper = IconKeeper(file: store.state, install: { _ in fatalError("Unexpected registration") },
                                    uninstall: { fatalError("Unexpected removal") }, store: store)
-        var session = IconSession(id: UUID(), bookmark: Data([9]), mode: .paused, registeredVersion: "1.0.0")
-        try session.save(to: store.state)
+        try IconSession(id: UUID(), bookmark: Data([9]), mode: .paused, registeredVersion: "1.0.0").save(to: store.state)
         let before = try Data(contentsOf: store.state)
         for args in [["status"], ["icon", "keep", "--dry-run"]] {
             let message = try client.run(Command(args))
@@ -200,8 +202,10 @@ struct Tests {
             try client.run(Command(["icon", "keep", "--prompt"]))
         }
         try check("update advice leaves the existing opt-in untouched", try Data(contentsOf: store.state) == before)
-        session.registeredVersion = HelperStore.revision
-        try session.save(to: store.state)
+        try FileManager.default.removeItem(at: store.state)
+        try check("an interrupted update is still recommended",
+                  try client.run(Command(["status"])).contains(HelperStore.updateInstructions))
+        try pack(["CFBundleVersion": HelperStore.revision]).write(to: info)
         try check("current helper needs no reinstall", !store.needsUpdate)
     }
 
