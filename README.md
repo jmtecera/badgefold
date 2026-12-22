@@ -44,7 +44,7 @@ You’re done when all three switches are on. macOS may also tell you that Badge
 
 To open the window later, run `badgefold --gui`. To update, run `brew upgrade badgefold`. Homebrew installs a prebuilt [bottle](https://docs.brew.sh/Bottles), so you don’t need Xcode, and `brew trust` covers only the BadgeFold formula.
 
-**Upgrading from 0.6.0?** If you used **Reapply after unlock**, turn it off and back on once in the updated app to install the fix for the small icon flashing during normal use. You’ll need to approve the Control Center file again. From 0.6.1, or if the helper was off, there’s nothing else to do. [Terminal steps and upgrades from earlier versions](docs/guide.md#upgrading-to-062)
+**Upgrading from 0.6.0 or later?** Open the window with `badgefold --gui`. If **Update…** appears next to **Reapply after unlock**, click it, confirm, then click **Allow** when macOS asks for the Control Center file again. If it doesn’t appear, there’s nothing else to do. [Terminal steps and upgrades from earlier versions](docs/guide.md#upgrading)
 
 Starting with 0.6.0, the [optional helper](docs/guide.md#keep-the-small-icon-hidden) runs from a fixed location in your Library so Homebrew can clean up older versions without removing it. **Run `badgefold icon stop` before `brew uninstall badgefold`.** [Already uninstalled?](docs/guide.md#uninstall)
 

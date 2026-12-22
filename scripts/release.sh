@@ -86,9 +86,9 @@ class Badgefold < Formula
     <<~EOS
       To open BadgeFold, run badgefold --gui.
 
-      If you use Reapply after unlock, run badgefold status after upgrading.
-      If it recommends a helper update, turn Reapply after unlock off and back on
-      in the updated app, or run badgefold icon stop and then badgefold icon keep --prompt.
+      If you use Reapply after unlock, open BadgeFold after upgrading. If Update
+      appears next to that switch, click it. From Terminal, run badgefold status
+      and follow its steps.
 
       If you enable the login helper, run badgefold icon stop before brew uninstall badgefold.
     EOS

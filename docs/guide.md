@@ -8,12 +8,11 @@ Use the [install instructions](../README.md#install) with Homebrew 7 or later. H
 
 Look for `Pouring badgefold-…bottle.tar.gz` during installation. If Homebrew proposes a source build and you want to avoid installing developer tools, cancel and check for a matching release. Building from source requires Apple's Command Line Tools.
 
-### Upgrading to 0.6.2
+### Upgrading
 
 Run `brew update` and `brew upgrade badgefold`. If **Reapply after unlock** was off, no further setup is needed.
 
-- **From 0.6.1:** There’s nothing else to do. Your helper is already up to date.
-- **From 0.6.0:** Homebrew leaves the installed helper in place. To get the fix for the small icon flashing during normal use, turn **Reapply after unlock** off and back on in the updated app, or [update the helper from Terminal](#updating-the-helper).
+- **From 0.6.0 or later:** Homebrew leaves the installed helper in place, so yours can still be an older one. Open the window with `badgefold --gui`. If **Update…** appears next to **Reapply after unlock**, click it, or [update the helper from Terminal](#updating-the-helper). If it doesn’t appear, there’s nothing else to do. Helper 1.0.1 fixes the small icon flashing during normal use.
 - **From 0.5.3 or earlier:** Run `badgefold icon keep` once to migrate the old login item.
 
 Run `badgefold status` and look for `Keep icon hidden: active`. If the status says `starting`, check again in a few seconds. If it says `needs access`, run `badgefold icon keep --prompt` to [renew access to the Control Center file](#permissions).
@@ -38,7 +37,7 @@ Run `badgefold --gui` to open the window. Until something is hidden, it offers *
 
 - **Hide blue count** mutes the System & App Protection Override Live Activity for the apps currently listed by macOS. A new app can bring the count back. Use the [shell commands](#shell-commands) to select individual apps.
 - **Hide small icon** changes the fallback icon setting once for all apps. The switch represents the saved request. macOS may recreate the icon after unlock. Turning it off also stops the helper.
-- **Reapply after unlock** enables the optional [login helper](#keep-the-small-icon-hidden) for the small icon only. Turning it off stops the helper and forgets its saved access. The last icon setting stays in place.
+- **Reapply after unlock** enables the optional [login helper](#keep-the-small-icon-hidden) for the small icon only. Turning it off stops the helper and forgets its saved access. The last icon setting stays in place. If **Update…** appears next to the switch, [the installed helper is out of date](#updating-the-helper).
 
 The window, terminal menu and shell commands share settings and undo history. Closing either interface leaves an enabled helper running. Press **⌘R** in the window or **R** in the terminal menu to see changes made elsewhere.
 
@@ -72,7 +71,9 @@ The helper has its own version. Upgrading or reinstalling BadgeFold leaves the i
 
 ### Updating the helper
 
-If `badgefold status` recommends a helper update, turn **Reapply after unlock** off and back on in the updated app, or run the following commands with the updated CLI. Stopping keeps the last icon setting and undo history, but forgets the saved file approval, so macOS asks for the file again.
+When the installed helper is out of date, **Update…** appears next to **Reapply after unlock** in the window. Click it, confirm, then click **Allow** in the macOS dialog. Your icon setting and undo history stay the same. The update forgets the saved file approval, so macOS asks for the file again. If you cancel that dialog, the helper stays off until you turn on **Reapply after unlock**.
+
+`badgefold status` also recommends the update. To do it from Terminal, run:
 
 ```sh
 badgefold icon stop
@@ -95,7 +96,7 @@ To turn it off and undo the icon change, run `badgefold icon restore`. If access
 
 ## Permissions
 
-Opening BadgeFold does not request special access. For a change that needs permission, press **Return** on the terminal review screen, or click **Hide Badge** or **Review File…** in the window. Check the preselected file in the macOS dialog and click **Allow** or **Cancel**. BadgeFold never asks for a folder, Full Disk Access, Accessibility control or Screen Recording.
+Opening BadgeFold does not request special access. For a change that needs permission, press **Return** on the terminal review screen, or click **Hide Badge**, **Review File…** or **Update** in the window. Check the preselected file in the macOS dialog and click **Allow** or **Cancel**. BadgeFold never asks for a folder, Full Disk Access, Accessibility control or Screen Recording.
 
 In scripts, protected changes without access return exit code **77**. To allow a dialog for one command, run, for example, `badgefold hide --prompt`. Cancelling the dialog returns **130**. Only use `--prompt` with a local desktop session.
 

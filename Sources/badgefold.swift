@@ -3,7 +3,7 @@ import CoreFoundation
 import Darwin
 import Foundation
 
-let version = "0.6.2"
+let version = "0.6.3"
 let usage = """
 BadgeFold \(version)
 
@@ -380,7 +380,7 @@ struct BadgeFold {
             lines.append("Saved for undo: \(undo.added.count) apps   |   Icon: \(undo.icon == nil ? "unmanaged" : "hide requested")")
             let mode = iconMode
             lines.append("Keep icon hidden: " + (mode == .needsAccess ? "needs access" : mode.rawValue))
-            if keeper?.store?.needsUpdate == true {
+            if keeper?.needsUpdate() == true {
                 lines.append(HelperStore.updateInstructions)
                 return lines.joined(separator: "\n")
             }
@@ -389,7 +389,7 @@ struct BadgeFold {
             if mode == .failed { lines.append("Couldn’t apply the icon setting. Retry badgefold icon keep.") }
             return lines.joined(separator: "\n")
         case .iconKeep:
-            if keeper?.store?.needsUpdate == true {
+            if keeper?.needsUpdate() == true {
                 if command.dry { return HelperStore.updateInstructions }
                 throw Problem(HelperStore.updateInstructions)
             }

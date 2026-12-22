@@ -18,9 +18,9 @@ make test-ui
 
 Use `make install` for the native window in `~/Applications/BadgeFold.app` and a link in `~/.local/bin`. Turn off **Reapply after unlock** before running `make uninstall`. If you use the Homebrew formula, run the build directly to avoid shadowing it.
 
-The test suites use temporary settings. The terminal suite uses Python 3 and a pseudoterminal to check navigation, resizing, terminal cleanup and launch options. The GUI suite checks the window size, helper status, access reviews, cancellation and switch changes. It needs a desktop session. Run `make test-picker` explicitly to verify file preselection in a logged-in desktop session. It opens two dialogs on temporary items and cancels them.
+The test suites use temporary settings. The terminal suite uses Python 3 and a pseudoterminal to check navigation, resizing, terminal cleanup and launch options. The GUI suite checks the window size, helper status and updates, access reviews, cancellation and switch changes. It needs a desktop session. Run `make test-picker` explicitly to verify file preselection in a logged-in desktop session. It opens two dialogs on temporary items and cancels them.
 
-`make test-stable` checks the signed helper against a disposable Homebrew Cellar and support directory. It covers upgrade, cleanup, reinstallation, tampered files and removal without registering a login item. For a live process check, `make test-helper` loads and unloads a temporary job against synthetic preferences in a logged-in macOS session.
+`make test-stable` checks the signed helper against a disposable Homebrew Cellar and support directory. It covers upgrade, replacing an older helper, cleanup, reinstallation, tampered files and removal without registering a login item. For a live process check, `make test-helper` loads and unloads a temporary job against synthetic preferences in a logged-in macOS session.
 
 **Test the first run in a new macOS user account.** macOS remembers earlier approvals for your terminal and for BadgeFold, so in your own account a change can work without the dialogs that everyone else sees.
 

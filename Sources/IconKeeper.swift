@@ -160,11 +160,13 @@ struct IconKeeper {
     let retirePrevious: () throws -> Void
     // Opens the macOS file dialog from the helper itself.
     let approve: (() throws -> Data)?
+    // Whether the installed helper is another version than the one in this app.
+    let needsUpdate: () -> Bool
 
     init(file: URL, install: @escaping (UUID) throws -> Void, uninstall: @escaping () throws -> Void,
          hasLegacyJob: @escaping () -> Bool = { false }, store: HelperStore? = nil,
          previousFile: URL? = nil, retirePrevious: @escaping () throws -> Void = {},
-         approve: (() throws -> Data)? = nil) {
+         approve: (() throws -> Data)? = nil, needsUpdate: (() -> Bool)? = nil) {
         self.file = file
         self.install = install
         self.uninstall = uninstall
@@ -173,6 +175,7 @@ struct IconKeeper {
         self.previousFile = previousFile
         self.retirePrevious = retirePrevious
         self.approve = approve
+        self.needsUpdate = needsUpdate ?? { store?.needsUpdate ?? false }
     }
 
     init(library: URL, directory: URL) {

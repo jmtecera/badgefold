@@ -20,6 +20,8 @@ struct Review {
     let message: String
     let button: String
     let arguments: [String]
+    // Remove the installed helper before running the arguments.
+    var replacesHelper = false
 }
 
 @MainActor
@@ -35,6 +37,7 @@ final class WindowModel: ObservableObject {
     @Published private(set) var undo = Undo()
     @Published private(set) var mode = IconMode.off
     @Published private(set) var knownIcon: Bool?
+    @Published private(set) var needsUpdate = false
 
     init(_ tool: BadgeFold) {
         self.tool = tool
@@ -43,13 +46,15 @@ final class WindowModel: ObservableObject {
 
     var canRefresh: Bool { busy == nil && review == nil && problem == nil && !showingInfo }
 
-    var retry: Bool { [.needsAccess, .failed, .paused].contains(mode) }
+    // An older helper has to be replaced before it can be resumed.
+    var retry: Bool { !needsUpdate && [.needsAccess, .failed, .paused].contains(mode) }
 
     // Read saved preferences only where already authorized. Don't open a
     // bookmark or launch an approval panel just to display the window.
     func read(checkIcon: Bool = false) {
         guard busy == nil else { return }
         mode = tool.iconMode
+        needsUpdate = tool.keeper?.needsUpdate() ?? false
         do {
             undo = try Undo.load(tool.journal)
             if access(tool.activity.file.path, R_OK) == 0 {
@@ -146,6 +151,14 @@ final class WindowModel: ObservableObject {
 
     func keep() {
         guard review == nil && problem == nil && busy == nil else { return }
+        showingSwitches = true
+        if needsUpdate {
+            review = Review(title: "Update the login helper?",
+                            message: "This installs the helper made for this version of BadgeFold and keeps your settings. " +
+                                "macOS will ask for the Control Center file again: click Allow.",
+                            button: "Update", arguments: ["icon", "keep", "--prompt"], replacesHelper: true)
+            return
+        }
         request(["icon", "keep"], .keep, title: "Reapply after unlock?",
                 message: "BadgeFold will install a login helper in your Library to hide the small icon after unlock.", confirm: true)
     }
@@ -170,7 +183,12 @@ final class WindowModel: ObservableObject {
         guard let step = review else { return }
         review = nil
         let item: BadgeSetting = step.arguments.first == "icon" ? (step.arguments[1] == "keep" ? .keep : .icon) : .count
-        perform(step.arguments, item)
+        guard step.replacesHelper else { return perform(step.arguments, item) }
+        // The helper asks for its file from its installed location, so the old one goes first.
+        perform(["icon", "stop"], item) { [weak self] in
+            self?.perform(step.arguments, item, ifCancelled: "The update needs your approval, so the login helper is off for now. " +
+                "Turn on Reapply after unlock to finish.")
+        }
     }
 
     func reload() {
@@ -180,7 +198,8 @@ final class WindowModel: ObservableObject {
         if isOn(.count) { tool.refresh() }
     }
 
-    private func perform(_ arguments: [String], _ item: BadgeSetting, then next: (() -> Void)? = nil) {
+    private func perform(_ arguments: [String], _ item: BadgeSetting, ifCancelled notice: String? = nil,
+                         then next: (() -> Void)? = nil) {
         guard busy == nil else { return }
         busy = item
         let service = tool
@@ -192,7 +211,8 @@ final class WindowModel: ObservableObject {
                 if item != .count { self.knownIcon = nil }
                 self.read(checkIcon: item != .count)
                 if case .failure(let error) = result {
-                    if (error as? Problem)?.code != 130 { self.problem = error.localizedDescription }
+                    let cancelled = (error as? Problem)?.code == 130
+                    if let message = cancelled ? notice : error.localizedDescription { self.problem = message }
                 } else { next?() }
             }
         }
