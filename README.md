@@ -1,73 +1,80 @@
 <p align="center">
   <img src="docs/assets/badgefold.svg" width="96" height="96" alt="">
 </p>
+
 <h1 align="center">BadgeFold</h1>
-<p align="center">One switch for the app control badge in your Mac’s menu bar.</p>
+
 <p align="center">
-  <img src="docs/assets/setup.png" width="340" alt="The preview shows a numbered blue badge beside Wi-Fi. Hide App Control Badge is off.">
-  &nbsp;
-  <img src="docs/assets/window.png" width="340" alt="The same menu bar without the badge. The switch is on and the setting is saved.">
+  Hide the app control badge in your Mac’s menu bar with one switch.
 </p>
 
-**BadgeFold 0.8.0** changes one menu bar preference. Close the window and the app quits. There’s no login item, helper, or background monitor.
+<p align="center">
+  <a href="#install">Install</a> &nbsp;|&nbsp;
+  <a href="#update">Update</a> &nbsp;|&nbsp;
+  <a href="docs/guide.md#troubleshooting">Troubleshooting</a>
+</p>
 
-## Use it
+<p align="center">
+  <img src="docs/assets/setup.png" width="340" alt="BadgeFold in light mode with the blue numbered badge visible in the menu bar preview.">
+  &nbsp;
+  <img src="docs/assets/window.png" width="340" alt="BadgeFold in dark mode with Hide App Control Badge on and the badge out of the preview.">
+</p>
 
-1. Open **BadgeFold.app** and turn on **Hide App Control Badge**.
-2. Click **Allow** for the preselected menu bar settings folder. The menu bar briefly refreshes.
+BadgeFold changes one menu bar preference. The setting stays in place when you close the window, and the app quits.
 
-That’s it. Turn the switch off to bring the badge back. **Apps keep their permissions. Hiding the badge removes the visual warning when an app controls your Mac.**
-
-**Upgrading from an earlier BadgeFold?** The first change also undoes the old method. macOS may ask for up to two additional settings files. Leave each selection as it is and click **Allow**. Cancelling any prompt leaves the settings unchanged. [About the one-time upgrade](docs/guide.md#upgrading)
+**Your apps keep their permissions.** Hiding the badge removes the visual warning when an app controls your Mac.
 
 ## Install
 
-Requires an Apple silicon Mac with macOS 27.3 or later. With [Homebrew](https://brew.sh) installed, paste this into Terminal to install BadgeFold and open its window.
+You need an Apple silicon Mac, macOS 27.3 or later, and [Homebrew](https://brew.sh). Paste this line into Terminal to install BadgeFold and open its window.
 
 ```sh
 brew update && brew tap jmtecera/tools https://github.com/jmtecera/badgefold.git && brew trust --formula jmtecera/tools/badgefold && brew install badgefold && badgefold
 ```
 
-To reopen the window, type `badgefold`. The trust command applies only to the BadgeFold formula. The prebuilt package is ad hoc signed and hasn’t been notarized by Apple.
+Homebrew installs a prebuilt package. The trust command applies only to the BadgeFold formula. The app is ad hoc signed and hasn’t been notarized by Apple.
 
-### Update
+## Hide or show the badge
 
-**Using Reapply after unlock in 0.6.x?** Run `badgefold icon stop` with the old version first. This removes its login helper and keeps your undo history. [Already upgraded?](docs/guide.md#upgrading)
+1. Turn on **Hide App Control Badge**.
+2. Click **Allow** for the preselected menu bar settings folder. The menu bar briefly refreshes.
+3. Once the setting is saved, close the window.
+
+To bring the badge back, type `badgefold` in Terminal and turn off the switch.
+
+## Update
+
+If you’re upgrading to 0.8.0 from an earlier version, [check the one-time upgrade steps](docs/guide.md#upgrading) before running these commands. macOS may ask for additional approvals to restore your earlier settings.
 
 ```sh
 brew update && brew upgrade badgefold && badgefold
 ```
 
-### Build from source
-
-With Apple’s Command Line Tools installed, run these commands in the project directory.
-
-```sh
-make
-open .build/BadgeFold.app
-```
-
-For a per-user installation in `~/Applications` and a command in `~/.local/bin`, use `make install`. Check `badgefold --version` if a different copy opens.
-
 ## How it works
 
-If you previously disabled Live Activity yourself, a small icon can still appear. [How to fix it](docs/guide.md#if-a-small-icon-remains)
-
-The setting is undocumented. BadgeFold verifies what macOS saved, but it cannot confirm what is on screen. A future macOS update could change the behavior.
+- **Access.** A fresh installation needs permission for one settings folder. [What BadgeFold reads and changes](docs/guide.md#permissions)
+- **Small icon still visible?** If you turned off Live Activity manually, [turn it back on for those apps](docs/guide.md#if-a-small-icon-remains).
+- **After a macOS update.** Apple may change this undocumented preference. BadgeFold verifies the saved setting. The preview illustrates the result without capturing your screen.
 
 ## Terminal
 
 | Command | Result |
 | --- | --- |
-| `badgefold` | Open the window |
+| `badgefold` | Open the Mac window |
 | `badgefold hide` | Turn the switch on |
 | `badgefold show` | Turn the switch off |
-| `badgefold status` | Check the saved setting |
+| `badgefold status` | Read the saved setting |
 | `badgefold apps` | List apps macOS reports |
 | `badgefold --tui` | Open the keyboard menu |
 
+[Keyboard shortcuts and scripting](docs/guide.md#terminal-controls)
+
 ## Uninstall
 
-**Turn the switch off first** or run `badgefold show`. Then run `brew uninstall badgefold` or `make uninstall` for a source install. The preference can outlive the app if you delete it first.
+**Turn the switch off first.** The preference can outlive the app. To restore the badge and remove the Homebrew package, run
 
-[Guide and troubleshooting](docs/guide.md) | [Build and test](CONTRIBUTING.md) | [Report an issue](https://github.com/jmtecera/badgefold/issues/new) | [License](LICENSE)
+```sh
+badgefold show && brew uninstall badgefold
+```
+
+[User guide](docs/guide.md) | [Build from source](CONTRIBUTING.md#development) | [Report an issue](https://github.com/jmtecera/badgefold/issues/new) | [License](LICENSE)
