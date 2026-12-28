@@ -1,117 +1,73 @@
 <p align="center">
-  <img src="docs/assets/badgefold.svg" width="128" height="128" alt="BadgeFold Eclipse icon">
+  <img src="docs/assets/badgefold.svg" width="96" height="96" alt="">
 </p>
-
 <h1 align="center">BadgeFold</h1>
-
+<p align="center">One switch for the app control badge in your Mac’s menu bar.</p>
 <p align="center">
-  <strong>Keep your favorite Mac utilities. Lose the blue badge.</strong><br>
-  Hide the blue count and the small menu bar icon from Terminal or a compact Mac window.
+  <img src="docs/assets/setup.png" width="340" alt="The preview shows a numbered blue badge beside Wi-Fi. Hide App Control Badge is off.">
+  &nbsp;
+  <img src="docs/assets/window.png" width="340" alt="The same menu bar without the badge. The switch is on and the setting is saved.">
 </p>
 
-<p align="center">
-  <a href="#install"><strong>Install</strong></a> &nbsp;|&nbsp;
-  <a href="#permissions">Permissions</a> &nbsp;|&nbsp;
-  <a href="docs/guide.md">Guide</a> &nbsp;|&nbsp;
-  <a href="docs/guide.md#if-the-badge-stays-visible">Troubleshooting</a>
-</p>
+**BadgeFold 0.8.0** changes one menu bar preference. Close the window and the app quits. There’s no login item, helper, or background monitor.
 
-<p align="center">
-  <img src="docs/assets/menu-bar.svg" width="792" alt="Illustration of three Mac menu bar states. The blue count is visible by default, a small white icon remains when the count is hidden, and both can be hidden.">
-</p>
+## Use it
 
-When a Mac utility controls another app, macOS can show a blue count in the menu bar. BadgeFold lets you hide the count for selected apps, keep the small icon as a reminder, or hide both. A small login helper runs only if you choose to keep the icon hidden.
+1. Open **BadgeFold.app** and turn on **Hide App Control Badge**.
+2. Click **Allow** for the preselected menu bar settings folder. The menu bar briefly refreshes.
+
+That’s it. Turn the switch off to bring the badge back. **Apps keep their permissions. Hiding the badge removes the visual warning when an app controls your Mac.**
+
+**Upgrading from an earlier BadgeFold?** The first change also undoes the old method. macOS may ask for up to two additional settings files. Leave each selection as it is and click **Allow**. Cancelling any prompt leaves the settings unchanged. [About the one-time upgrade](docs/guide.md#upgrading)
 
 ## Install
 
-**You need a Mac with Apple silicon (M1 or later), macOS 27.3 or later and [Homebrew](https://brew.sh).** To check your Mac, open the Apple menu and choose **About This Mac**.
-
-Paste this line into Terminal and press Return. It installs BadgeFold and opens its window.
+Requires an Apple silicon Mac with macOS 27.3 or later. With [Homebrew](https://brew.sh) installed, paste this into Terminal to install BadgeFold and open its window.
 
 ```sh
-brew update && brew tap jmtecera/tools https://github.com/jmtecera/badgefold.git && brew trust --formula jmtecera/tools/badgefold && brew install badgefold && badgefold --gui
+brew update && brew tap jmtecera/tools https://github.com/jmtecera/badgefold.git && brew trust --formula jmtecera/tools/badgefold && brew install badgefold && badgefold
 ```
 
-<p align="center">
-  <img src="docs/assets/setup.png" width="320" alt="BadgeFold window asking whether to hide the app control badge, with the buttons Options and Hide Badge.">
-</p>
+To reopen the window, type `badgefold`. The trust command applies only to the BadgeFold formula. The prebuilt package is ad hoc signed and hasn’t been notarized by Apple.
 
-1. Click **Hide Badge**.
-2. macOS opens a dialog with the right file already selected. Click **Allow**.
-3. A second dialog opens for the small icon. Click **Allow** again.
+### Update
 
-You’re done when all three switches are on. macOS may also tell you that BadgeFold Helper was added. It hides the icon again after you unlock your Mac.
-
-To open the window later, run `badgefold --gui`. To update, run `brew upgrade badgefold`. Homebrew installs a prebuilt [bottle](https://docs.brew.sh/Bottles), so you don’t need Xcode, and `brew trust` covers only the BadgeFold formula.
-
-**Upgrading from 0.6.0 or later?** Open the window with `badgefold --gui`. If **Update…** appears next to **Reapply after unlock**, click it, confirm, then click **Allow** when macOS asks for the Control Center file again. If it doesn’t appear, there’s nothing else to do. [Terminal steps and upgrades from earlier versions](docs/guide.md#upgrading)
-
-Starting with 0.6.0, the [optional helper](docs/guide.md#keep-the-small-icon-hidden) runs from a fixed location in your Library so Homebrew can clean up older versions without removing it. **Run `badgefold icon stop` before `brew uninstall badgefold`.** [Already uninstalled?](docs/guide.md#uninstall)
-
-## Terminal menu (TUI)
+**Using Reapply after unlock in 0.6.x?** Run `badgefold icon stop` with the old version first. This removes its login helper and keeps your undo history. [Already upgraded?](docs/guide.md#upgrading)
 
 ```sh
-badgefold
+brew update && brew upgrade badgefold && badgefold
 ```
 
-<p align="center">
-  <img src="docs/assets/terminal.png" width="420" alt="BadgeFold in Terminal with all five apps muted and Keep icon hidden active.">
-</p>
+### Build from source
 
-Use **↑ ↓** to move, **Return** to select, **Esc** to go back and **Q** to quit. In **Choose apps**, press **Space** to mark individual apps. Press **R** to reload settings or choose **Undo** to restore saved changes.
-
-Choose **Keep icon hidden** to reapply the setting after unlock. If macOS needs your approval, the review screen says so. Press **Return** to continue and click **Allow** in the macOS dialog, or press **Esc** to cancel.
-
-The menu is the default in an interactive terminal. You can also request it explicitly with `badgefold --tui`.
-
-## Mac window (GUI)
+With Apple’s Command Line Tools installed, run these commands in the project directory.
 
 ```sh
-badgefold --gui
+make
+open .build/BadgeFold.app
 ```
 
-<p align="center">
-  <img src="docs/assets/window.png" width="320" alt="BadgeFold window with switches for Hide blue count, Hide small icon and Reapply after unlock.">
-</p>
+For a per-user installation in `~/Applications` and a command in `~/.local/bin`, use `make install`. Check `badgefold --version` if a different copy opens.
 
-Until something is hidden, the window offers **Hide Badge**, which turns on all three settings. Click **Options** to choose them one by one. The window shares settings and undo history with the terminal menu. If you used `make install`, you can also open `~/Applications/BadgeFold.app` in Finder.
+## How it works
 
-- **Hide blue count** mutes the count for the apps macOS currently lists.
-- **Hide small icon** applies the setting once. The icon may return after unlock.
-- **Reapply after unlock** starts a login helper for the small icon. Turning it off stops the helper and leaves the last setting in place.
+If you previously disabled Live Activity yourself, a small icon can still appear. [How to fix it](docs/guide.md#if-a-small-icon-remains)
 
-Press **⌘R** to refresh. Closing the window leaves an enabled helper running.
+The setting is undocumented. BadgeFold verifies what macOS saved, but it cannot confirm what is on screen. A future macOS update could change the behavior.
 
-## Permissions
+## Terminal
 
-**BadgeFold never asks for Full Disk Access, folder access, Accessibility control or Screen Recording.** Opening the menu or window requires no approval.
+| Command | Result |
+| --- | --- |
+| `badgefold` | Open the window |
+| `badgefold hide` | Turn the switch on |
+| `badgefold show` | Turn the switch off |
+| `badgefold status` | Check the saved setting |
+| `badgefold apps` | List apps macOS reports |
+| `badgefold --tui` | Open the keyboard menu |
 
-macOS protects both settings, so an app can’t change them without asking you. Hiding everything takes two approvals, one file each. BadgeFold tells you before macOS asks and preselects the file.
+## Uninstall
 
-**Prefer not to approve anything?** Go to **System Settings → Privacy & Security → System & App Protection Override**, click ⓘ beside each app and turn off **Live Activity**. This hides the count without BadgeFold. macOS has no switch for the small icon.
+**Turn the switch off first** or run `badgefold show`. Then run `brew uninstall badgefold` or `make uninstall` for a source install. The preference can outlive the app if you delete it first.
 
-| Setting | File macOS may ask you to approve | Saved file access |
-| --- | --- | --- |
-| Blue count | `com.apple.universalaccess.plist` | None |
-| Small icon, one change | `group.com.apple.controlcenter.plist` | None |
-| Reapply after unlock | The same Control Center file | Until you stop the helper |
-
-The helper is a separate app to macOS, so it needs its own approval even if you already approved that file for a one-time change. BadgeFold saves only the helper’s approval. macOS may remember the others for the app you started BadgeFold from, such as Terminal.
-
-The optional helper can reuse your approval across logins with an [Apple security-scoped bookmark](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox). If macOS replaces the file, BadgeFold tries to refresh the bookmark. **You may need to approve the file again.** If the helper loses access, it pauses without opening a dialog.
-
-To resume, choose **Renew Access** in the window, select **Keep icon hidden → Renew access** in Terminal, or run `badgefold icon keep --prompt`. Turn off **Reapply after unlock** or run `badgefold icon stop` to forget the approval. [See the file paths and undo options](docs/guide.md#permissions).
-
-**Hiding an indicator makes app control less visible.** Apps keep their [existing permissions](https://support.apple.com/en-us/149699).
-
-## Shell commands
-
-```sh
-badgefold status
-badgefold hide --dry-run
-badgefold hide --prompt
-```
-
-Use `badgefold hide APP_ID` to mute individual apps. With `--prompt`, macOS can ask for your approval. Without it, a change that needs approval stops with exit code 77, so scripts never open a dialog. When piped, `badgefold` alone prints status without making changes.
-
-[User guide](docs/guide.md) | [Build and test](CONTRIBUTING.md) | [Report an issue](https://github.com/jmtecera/badgefold/issues/new) | [MIT license](LICENSE)
+[Guide and troubleshooting](docs/guide.md) | [Build and test](CONTRIBUTING.md) | [Report an issue](https://github.com/jmtecera/badgefold/issues/new) | [License](LICENSE)

@@ -6,19 +6,15 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 identifier=com.github.jmtecera.badgefold
 binary=BadgeFold.app/Contents/MacOS/badgefold
-helper_path="Contents/Helpers/BadgeFold Helper.app"
-agent_file="$identifier.helper.reapply.plist"
 
-# Verify both the build and the installed bottle without launching either app.
+# Check the same layout for a local build, an installed copy and the bottle.
 verify_package() {
-    embedded="$1/$helper_path"
-    [ ! -d "$1/Contents/Library/LaunchAgents" ] || fail "Unexpected launch agent in the main app."
-    [ -x "$1/Contents/MacOS/badgefold" ] && [ -x "$embedded/Contents/MacOS/BadgeFoldHelper" ] ||
-        fail "Missing BadgeFold executable."
-    [ -s "$embedded/Contents/Resources/BadgeFold.icns" ] || fail "Missing helper icon."
-    cmp Helper/Info.plist "$embedded/Contents/Info.plist"
-    cmp "Helper/$agent_file" "$embedded/Contents/Library/LaunchAgents/$agent_file"
-    /usr/bin/codesign --verify --strict "$embedded"
+    [ -x "$1/Contents/MacOS/badgefold" ] && [ -s "$1/Contents/Resources/BadgeFold.icns" ] ||
+        fail "Incomplete BadgeFold app."
+    [ ! -e "$1/Contents/Helpers" ] && [ ! -e "$1/Contents/Library/LaunchAgents" ] &&
+        [ ! -e "$1/Contents/Library/LoginItems" ] || fail "Unexpected background component."
+    [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")" = "$identifier" ] ||
+        fail "Unexpected bundle identifier."
     /usr/bin/codesign --verify --strict "$1"
 }
 
@@ -34,16 +30,11 @@ if [ "${1:-}" = build ]; then
     app="$work/BadgeFold.app"
     icons="$work/BadgeFold.iconset"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
-    helper="$app/$helper_path"
-    agents="$helper/Contents/Library/LaunchAgents"
-    mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources" "$agents"
-    install -m 644 Helper/Info.plist "$helper/Contents/Info.plist"
-    install -m 644 "Helper/$agent_file" "$agents/"
-    install -m 755 .build/BadgeFoldHelper "$helper/Contents/MacOS/BadgeFoldHelper"
+    install -m 644 LICENSE NOTICES.txt "$app/Contents/Resources/"
     install -m 755 .build/badgefold-bin "$work/$binary"
     info="$app/Contents/Info.plist"
     cp Sources/Info.plist "$info"
-    version=$(sed -n 's/^let version = "\([^"]*\)"$/\1/p' Sources/badgefold.swift)
+    version=$(sed -n 's/^let version = "\([^"]*\)"$/\1/p' Sources/Common.swift)
     [ -n "$version" ] || fail "Missing BadgeFold version"
     for key in CFBundleShortVersionString CFBundleVersion; do
         /usr/bin/plutil -replace "$key" -string "$version" "$info"
@@ -55,10 +46,6 @@ if [ "${1:-}" = build ]; then
         /usr/bin/sips -z "$retina" "$retina" docs/assets/badgefold.png --out "$base@2x.png" >/dev/null
     done
     /usr/bin/iconutil -c icns "$icons" -o "$app/Contents/Resources/BadgeFold.icns"
-    cp "$app/Contents/Resources/BadgeFold.icns" "$helper/Contents/Resources/"
-    # Seal nested code first. Its own version is independent of BadgeFold's.
-    /usr/bin/codesign --force --sign - --timestamp=none "$helper"
-    /usr/bin/codesign --verify --strict "$helper"
     /usr/bin/codesign --force --sign - --timestamp=none "$app"
     verify_package "$app"
     # Replace only the build outputs, after signing succeeds.
@@ -97,6 +84,7 @@ check_bundle() {
 }
 
 [ ! -L "$apps" ] || fail "Unexpected applications directory link at $apps."
+[ ! -L "$prefix/bin" ] || fail "Unexpected link at $prefix/bin."
 check_bundle "$app"
 
 # A prior standalone binary must look like BadgeFold. Never execute an
@@ -106,7 +94,7 @@ if [ -L "$cli" ]; then
         "$link") ;;
         "../libexec/badgefold/$binary")
             legacy="$prefix/libexec/badgefold/BadgeFold.app"
-            [ ! -L "$prefix/libexec/badgefold" ] || fail "Unexpected link in the legacy install."
+            [ ! -L "$prefix/libexec" ] && [ ! -L "$prefix/libexec/badgefold" ] || fail "Unexpected link in the legacy install."
             check_bundle "$legacy" ;;
         *) fail "Unrelated link at $cli. Leaving it alone." ;;
     esac
@@ -122,8 +110,8 @@ fi
 if [ "$1" = uninstall ]; then
     if [ "$prefix" = "$HOME/.local" ]; then
         support="$HOME/Library/Application Support/BadgeFold"
-        if [ -e "$support/helper-session.json" ] || [ -e "$support/icon-keep.json" ]; then
-            fail "Run badgefold icon stop before uninstalling to remove the login helper."
+        if [ -e "$support/menu-bar.bookmark" ] || [ -e "$support/restore.json" ]; then
+            echo "If you want to restore the badge, run badgefold show before removing the app." >&2
         fi
     fi
     rm -f "$cli"

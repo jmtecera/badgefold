@@ -3,110 +3,6 @@ import Foundation
 
 private var stopping: sig_atomic_t = 0
 
-// Keep formatting outside the menu logic. Terminal strings can contain app names,
-// so strip control sequences and measure output in display cells, not bytes.
-struct Screen {
-    let columns: Int
-    let lines: Int
-    let color: Bool
-
-    init(columns: Int, lines: Int, color: Bool) {
-        self.columns = columns
-        self.lines = lines
-        self.color = color
-    }
-
-    static func current() -> Screen {
-        var size = winsize()
-        _ = ioctl(STDOUT_FILENO, TIOCGWINSZ, &size)
-        return Screen(columns: size.ws_col == 0 ? 80 : Int(size.ws_col),
-                      lines: size.ws_row == 0 ? 24 : Int(size.ws_row),
-                      color: getenv("NO_COLOR") == nil)
-    }
-
-    var topMargin: Int { lines > 10 ? 1 : 0 }
-
-    private func paint(_ text: String, _ code: String) -> String {
-        color ? "\u{1b}[\(code)m\(text)\u{1b}[0m" : text
-    }
-
-    static func fit(_ text: String, width: Int) -> String {
-        guard width > 0 else { return "" }
-        let safe = text.components(separatedBy: .controlCharacters).joined(separator: " ")
-        var result = ""
-        var used = 0
-        var lastSize = 0
-        for character in safe {
-            let size = max(1, character.unicodeScalars.map { Int(wcwidth(wchar_t($0.value))) }.max() ?? 1)
-            if used + size > width {
-                if used == width { result.removeLast(); used -= lastSize }
-                return result + "…" + String(repeating: " ", count: max(0, width - used - 1))
-            }
-            used += size
-            lastSize = size
-            result.append(character)
-        }
-        return result + String(repeating: " ", count: width - used)
-    }
-
-    func render(_ menu: Menu) -> String {
-        if columns < 30 || lines < 9 { return "Resize terminal, q quits" }
-        let width = min(54, columns - 4)
-        let blue = "1;38;5;75", orange = "38;5;209", dim = "38;5;245"
-        let rule = paint(String(repeating: "─", count: width), dim)
-        let heading = menu.heading
-        var output = [
-            paint("▰", blue) + paint("• ", orange) + paint(heading.label, "1")
-                + String(repeating: " ", count: max(1, width - 3 - heading.label.count - heading.detail.count))
-                + paint(heading.detail, dim),
-            rule
-        ]
-        let compact = width < 40
-        var help: String
-        if let step = menu.steps.first {
-            output.append(paint("  " + step.title, "1"))
-            output.append("  " + Screen.fit(step.detail, width: width - 2))
-            output.append("  " + paint(Screen.fit(step.note, width: width - 2), dim))
-            if step.needsAccess {
-                output.append("  " + Screen.fit(compact ? "Then click Allow." : "macOS will ask next. Click Allow in its dialog.",
-                                                width: width - 2))
-            }
-            help = (step.needsAccess ? "↵ Continue" : "↵ Apply") + "   Esc Back"
-        } else {
-            let rows = menu.rows
-            let limit = min(10, lines - topMargin - 4 - (menu.notice.isEmpty ? 0 : 1))
-            let start = min(max(0, menu.cursor - limit + 1), max(0, rows.count - limit))
-            let end = min(rows.count, start + limit)
-            for i in start..<end {
-                let row = rows[i]
-                let selected = i == menu.cursor
-                let cramped = row.detail.count + row.label.count + 5 > width
-                let label = cramped ? (row.shortLabel ?? row.label) : row.label
-                let detail = cramped && row.shortLabel == nil && menu.page != .apps ? "" : row.detail
-                let left = (selected ? " › " : "   ") + Screen.fit(label, width: width - detail.count - 5)
-                let right = " " + detail + " "
-                output.append(selected ? paint(left + right, "1;38;5;117;48;5;24")
-                                       : left + paint(right, dim))
-            }
-            switch menu.page {
-            case .home: help = compact ? "↑↓ Move  ↵ Pick  q Quit" : "↑↓ Move   ↵ Select   r Reload   q Quit"
-            case .helper: help = compact ? "↑↓ Move  ↵ Pick  Esc Back" : "↑↓ Move   ↵ Select   Esc Back"
-            case .apps:
-                help = compact ? "Space Mark  ↵ OK  Esc Back" : "Space Mark   ↵ Review   Esc Back"
-                if menu.readOnlyList { help = "↑↓ Move   Esc Back" }
-                if rows.count > limit && !compact { help += "   \(menu.cursor + 1)/\(rows.count)" }
-            case .undo: help = compact ? "↑↓ Move  ↵ Undo  Esc Back" : "↑↓ Move   ↵ Undo   Esc Back"
-            case .review: help = ""
-            }
-        }
-        output.append(rule)
-        if !menu.notice.isEmpty { output.append(paint(Screen.fit(menu.notice, width: width), orange)) }
-        output.append(paint(Screen.fit(help, width: width), dim))
-        let margin = String(repeating: "\u{1b}[K\r\n", count: topMargin)
-        return margin + output.map { "  " + $0 }.joined(separator: "\u{1b}[K\r\n")
-    }
-}
-
 enum Terminal {
     static var available: Bool {
         isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1 &&
@@ -126,34 +22,7 @@ enum Terminal {
         return value
     }
 
-    private static func key() -> Key? {
-        guard let byte = byte(timeout: 200) else { return nil }
-        switch byte {
-        case 3, 4, 113, 81: return .quit
-        case 10, 13: return .enter
-        case 107: return .up
-        case 106: return .down
-        case 112, 80: return .prompt
-        case 114, 82: return .reload
-        case 32: return .space
-        case 27:
-            guard let prefix = self.byte(timeout: 55) else { return .back }
-            guard prefix == 91 || prefix == 79 else { return .other }
-            // Consume the complete sequence so a key suffix can't become a command.
-            for _ in 0..<16 {
-                guard let code = self.byte(timeout: 55) else { break }
-                if code == 65 { return .up }
-                if code == 66 { return .down }
-                if code >= 64 { break }
-            }
-            return .other
-        default: return .other
-        }
-    }
-
-    static func run(_ tool: BadgeFold) throws {
-        var menu = try Menu(tool)
-        _ = setlocale(LC_CTYPE, "")
+    static func run(_ tool: BadgeFold, desktop: Bool = Launch.hasDesktop) throws {
         var saved = termios()
         guard tcgetattr(STDIN_FILENO, &saved) == 0 else { throw Problem("Can't read terminal settings.") }
         var raw = saved
@@ -175,18 +44,34 @@ enum Terminal {
             write("\u{1b}[0m\u{1b}[?25h\u{1b}[?1049l")
         }
         write("\u{1b}[?1049h\u{1b}[?25l")
-        var oldFrame = ""
+        var notice = ""
         while stopping == 0 {
-            let screen = Screen.current()
-            let frame = screen.render(menu)
-            if frame != oldFrame {
-                write("\u{1b}[H" + frame + "\u{1b}[J")
-                oldFrame = frame
+            let state = try tool.read()
+            let message = (notice.isEmpty ? state.report : notice).replacingOccurrences(of: "\n", with: "\r\n")
+            let title = getenv("NO_COLOR") == nil ? "\u{1b}[1;36mBadgeFold\u{1b}[0m" : "BadgeFold"
+            write("\u{1b}[H\(title)\r\n\r\n\(message)\r\n\r\nH Hide    S Show    R Refresh    Q Quit\u{1b}[J")
+            var input: UInt8?
+            while input == nil && stopping == 0 { input = byte(timeout: 200) }
+            guard let input, stopping == 0 else { break }
+            notice = ""
+            switch input {
+            case 3, 4, 27, 81, 113: return
+            case 72, 104, 83, 115:
+                do {
+                    let result = try tool.setHidden(input == 72 || input == 104, desktop) { step in
+                        let text: String
+                        switch step {
+                        case .menuAccess: text = "Click Allow for the selected menu bar settings folder."
+                        case .previousAccess: text = "Click Allow to undo the previous BadgeFold setting."
+                        case .saving: text = "Saving…"
+                        case .refreshing: text = "Refreshing the menu bar…"
+                        }
+                        write("\u{1b}[H\(title)\r\n\r\n\(text)\u{1b}[J")
+                    }
+                    notice = result.report
+                } catch { notice = error.localizedDescription }
+            default: break
             }
-            guard let key = key(), stopping == 0 else { continue }
-            if key == .quit { break }
-            if screen.columns < 30 || screen.lines < 9 { continue }
-            if try !menu.handle(key) { break }
         }
     }
 }

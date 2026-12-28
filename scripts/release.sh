@@ -6,7 +6,7 @@ root=$PWD
 repo=jmtecera/badgefold
 tap=jmtecera/tools
 formula=$tap/badgefold
-version=$(sed -n 's/^let version = "\([^"]*\)"$/\1/p' Sources/badgefold.swift)
+version=$(sed -n 's/^let version = "\([^"]*\)"$/\1/p' Sources/Common.swift)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 if [[ -n "${RELEASE_TAG:-}" && "$RELEASE_TAG" != "v$version" ]]; then
     echo "Tag $RELEASE_TAG does not match BadgeFold $version." >&2
@@ -84,20 +84,19 @@ class Badgefold < Formula
 
   def caveats
     <<~EOS
-      To open BadgeFold, run badgefold --gui.
+      Type badgefold to open the window. Turn on Hide App Control Badge.
 
-      If you use Reapply after unlock, open BadgeFold after upgrading. If Update
-      appears next to that switch, click it. From Terminal, run badgefold status
-      and follow its steps.
+      Older settings are restored once, when you change the switch.
+      For the terminal menu, run badgefold --tui.
 
-      If you enable the login helper, run badgefold icon stop before brew uninstall badgefold.
+      Run badgefold show before brew uninstall badgefold.
     EOS
   end
 
   test do
     assert_equal version.to_s, shell_output("#{bin}/badgefold --version").strip
-    assert_match "icon restore", shell_output("#{bin}/badgefold --help")
-    assert_path_exists libexec/"BadgeFold.app/Contents/Helpers/BadgeFold Helper.app/Contents/MacOS/BadgeFoldHelper"
+    assert_match "badgefold hide", shell_output("#{bin}/badgefold --help")
+    refute_predicate libexec/"BadgeFold.app/Contents/Helpers", :exist?
   end
 end
 RUBY

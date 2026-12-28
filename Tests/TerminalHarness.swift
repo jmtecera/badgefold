@@ -1,32 +1,42 @@
 import Foundation
 
-// The CI runner may have no logged-in desktop or app-control history.
+// Only the routing, commands and terminal are real. No desktop, settings
+// files, app launches, or access to a user's account are required.
 @main
 struct TerminalHarness {
-    static func main() throws {
-        do {
-            try run()
-        } catch let problem as Problem {
-            FileHandle.standardError.write(Data((problem.message + "\n").utf8))
-            exit(problem.code)
+    static func main() {
+        do { try run() }
+        catch {
+            FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+            exit((error as? Problem)?.code ?? 1)
         }
     }
 
     static func run() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appendingPathComponent("activity.plist")
-        let clients = [["client": ["identityKey": "bundle:org.example.test", "displayName": "Example"]]]
-        let data = try pack(["version": 1, "clients": clients] as Dict)
-        try pack(["DisplayInUseState": data]).write(to: file)
-        let pref = Preference(file: file, domain: file.deletingPathExtension().path, key: hiddenKey)
-        let tool = BadgeFold(activity: pref, menu: pref, journal: folder.appendingPathComponent("restore.json"),
-                             authorize: { _, _ in fatalError("Tests must not open macOS dialogs") },
-                             refresh: { fatalError("Tests must not refresh macOS preferences") }, hasAccess: { _ in false })
-        switch try Launch(Array(CommandLine.arguments.dropFirst())) {
-        case .terminal: try Terminal.run(tool)
-        case .command(let command): print(try tool.run(command))
+        let env = ProcessInfo.processInfo.environment
+        let desktop = env["SSH_CONNECTION"] == nil && env["SSH_TTY"] == nil
+        let mode = env["BADGEFOLD_FIXTURE"]
+        var state = BadgeStatus(migration: mode == "upgrade")
+        var reads = 0
+        let tool = BadgeFold(read: {
+            reads += 1
+            if mode == "error" && reads > 1 { throw Problem("Cannot read test settings.") }
+            return state
+        }, setHidden: { hide, prompt, progress in
+            if state.hidden == nil {
+                guard prompt else { throw Problem("A local approval is needed.", code: 77) }
+                progress(.menuAccess)
+                if mode == "cancel" { throw Problem.cancelled }
+                if state.migration { progress(.previousAccess) }
+            }
+            progress(.saving)
+            if hide && state.hidden != true { progress(.refreshing) }
+            state = BadgeStatus(hidden: hide)
+            return state
+        })
+        switch try Launch(Array(CommandLine.arguments.dropFirst()), desktop: desktop) {
+        case .terminal: try Terminal.run(tool, desktop: desktop)
+        case .command(let command): print(try command.run(tool) { "Sample  [example.app]" })
         case .window: print("GUI selected")
         }
     }

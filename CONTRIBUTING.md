@@ -1,34 +1,42 @@
 # Contributing to BadgeFold
 
-For bug reports, include your macOS build, BadgeFold version, switch or command used, and what stayed visible. Redact personal paths and app names. Keep preference files and the undo record private.
+For bug reports, include the macOS build, BadgeFold version, what the window said and which indicator remained. Keep app lists, paths, preference files and bookmarks private.
 
 ## Development
 
-On an Apple silicon Mac with macOS 27.3 or later, install Apple's Command Line Tools for the Swift compiler and Make. There are no Swift package dependencies. Open Terminal in the extracted source directory.
+Use an Apple silicon Mac with macOS 27.3 or newer and Apple’s Command Line Tools. No external packages are required.
 
 ```sh
 make
-make test
-make test-terminal
-make test-stable
-make test-ui
-.build/badgefold --tui
-.build/badgefold --gui
+open .build/BadgeFold.app
 ```
 
-Use `make install` for the native window in `~/Applications/BadgeFold.app` and a link in `~/.local/bin`. Turn off **Reapply after unlock** before running `make uninstall`. If you use the Homebrew formula, run the build directly to avoid shadowing it.
+A plain `.build/badgefold` at a local shell prompt opens the same window. Try `.build/badgefold --tui` for the optional terminal menu. Keep older installed copies closed during testing.
 
-The test suites use temporary settings. The terminal suite uses Python 3 and a pseudoterminal to check navigation, resizing, terminal cleanup and launch options. The GUI suite checks the window size, helper status and updates, access reviews, cancellation and switch changes. It needs a desktop session. Run `make test-picker` explicitly to verify file preselection in a logged-in desktop session. It opens two dialogs on temporary items and cancels them.
+## Design
 
-`make test-stable` checks the signed helper against a disposable Homebrew Cellar and support directory. It covers upgrade, replacing an older helper, cleanup, reinstallation, tampered files and removal without registering a login item. For a live process check, `make test-helper` loads and unloads a temporary job against synthetic preferences in a logged-in macOS session.
+- One native switch controls the menu bar setting. The main app quits on window close. No login item or background service is packaged or registered.
+- `Engine` coordinates one directory bookmark and serializes user changes. A read or preview must never present a permission request. Get all approvals before editing settings.
+- `MenuBar` checks the preference service and the saved file. Preserve unrelated entries. Refuse unfamiliar data or a concurrent change.
+- `Legacy` uses the earlier undo record only during migration. Don’t execute an old helper or infer which choices to reverse from current settings alone.
+- `Refresh` verifies the current account and system executable paths before a menu bar refresh. Do not invoke a live refresh in automated tests.
+- The desktop preview uses a downsampled local system wallpaper with a fallback, system symbols, a clock and battery state. Keep it independent of screen capture, personal wallpaper and screen-reading permissions.
 
-**Test the first run in a new macOS user account.** macOS remembers earlier approvals for your terminal and for BadgeFold, so in your own account a change can work without the dialogs that everyone else sees.
+## Tests
 
-The build signs the embedded `BadgeFold Helper.app` in `BadgeFold.app/Contents/Helpers/` before signing the main app. The helper has its own version in `Helper/Info.plist` and `HelperStore.revision`. Update both when changing the helper. Keep its installation path and launch agent label (`com.github.jmtecera.badgefold.helper.reapply`) stable. The per-user directory contains `helper-session.json` for the opt-in and `helper.sha256` for verification. Keep these files private.
+```sh
+make test
+make test-terminal
+make test-package
+make test-ui
+make test-picker
+```
 
-Keep the terminal menu as the interactive default and the Eclipse window available through `--gui` and Finder. Check that each interface reflects changes from the other after a refresh. Keep the blue count separate from the small icon and its optional login helper.
+The first three targets cover preference updates, file validation, rollback, migration, shell dispatch, a Python pseudoterminal, signing and installation under a temporary prefix. The last two require a logged-in Mac desktop. They exercise a hidden window and real transparent Open panels on temporary files. They only cancel.
 
-Only **Return** or **P** on a terminal review that announces the dialog, an explicit confirmation in the window or `--prompt` may open a macOS picker. If access is lost after a review that didn’t announce one, fail instead of opening it. Scope every approval to one file. macOS approves the helper separately, so never assume it can open a file because BadgeFold or Terminal can. The helper may remember the Control Center file but must never request or monitor its parent folder. Cover bookmark renewal, migration from older folder approvals and loss of access. If access expires, pause and offer **Renew access**. Update the [guide](docs/guide.md) for any new commands or controls.
+Use isolated, randomly named directories for preference fixtures. Never construct a synthetic writable domain ending in a system Library/Preferences path. macOS can canonicalize that path to a real domain. Engine tests inject their own fake refresh operation and avoid real login services.
+
+Before a release, test a new account and an upgrade with an older undo record. Confirm a successful manual grant, cancellation at each step, preservation of manual mutes, hiding on unlock, display sleep and restart, and complete restoration. Verify menu bar, Control Center and volume controls after refresh. File-readback tests cannot prove that macOS drew the expected result.
 
 ## Building a bottle
 
@@ -38,11 +46,11 @@ Use an Apple silicon Mac running macOS 27, with Homebrew 7, Python 3 and Swift i
 - `make archive` creates `dist/badgefold.zip`, a separate snapshot of the complete project for review. It includes the workflow and formula.
 - `make bundle` optionally exports Git history from a clean, committed main branch. Only share it if the entire history is intended for publication.
 
-The formula's source ZIP includes both apps’ metadata and the helper's launch agent. It excludes the formula to keep the source digest independent of the bottle digest. The release script builds and tests the formula, creates the bottle, then reinstalls it by short name. It checks that Homebrew poured the bottle and verifies both app signatures. This check does not constitute Apple notarization.
+The formula's source ZIP includes the app’s metadata and notices. It excludes the formula to keep the source digest independent of the bottle digest. The release script builds and tests the formula, creates the bottle, then reinstalls it by short name. It checks that Homebrew poured the bottle and verifies the app signature. This check does not constitute Apple notarization.
 
 ## Publishing a release
 
-1. Bump the version in `Sources/badgefold.swift`. Run the **Homebrew bottle** workflow manually for an unpublished rehearsal. Download the `badgefold-release` artifact and review its formula, source ZIP, bottle and checksums.
+1. Bump the version in `Sources/Common.swift` and `Sources/Info.plist` and update the current Homebrew version and instructions in the README when the formula changes. Run the **Homebrew bottle** workflow manually for an unpublished rehearsal. Download the `badgefold-release` artifact and review its formula, source ZIP, bottle and checksums.
 2. Push a matching `vX.Y.Z` tag when ready. The workflow rebuilds on GitHub's [Apple silicon runner](https://github.com/actions/runner-images#available-images) and creates a **draft** GitHub release. It does not publish the release or change a branch.
 3. Download the artifact from the **tag run**. Run `shasum -a 256 -c SHA256SUMS` in its directory. Check the draft contains those exact archives and checksums. Each run can produce a different bottle digest.
 4. Publish the reviewed draft. Copy the matching `Formula/badgefold.rb` from that same artifact to the tap's default branch in a reviewed change. If releasing manually, take both archives, `SHA256SUMS` and the matching formula from a single `dist/release` directory. Never mix build outputs.

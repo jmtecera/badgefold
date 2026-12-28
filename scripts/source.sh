@@ -5,14 +5,14 @@ cd "$(dirname "$0")/.."
 root=$PWD
 export LC_ALL=C TZ=UTC COPYFILE_DISABLE=1
 umask 022
-version=$(sed -n 's/^let version = "\([^"]*\)"$/\1/p' Sources/badgefold.swift)
+version=$(sed -n 's/^let version = "\([^"]*\)"$/\1/p' Sources/Common.swift)
 echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || exit 1
 name="badgefold-$version"
 mkdir -p dist
 work=$(mktemp -d "$root/dist/.source.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-for file in LICENSE Makefile Sources/*.swift Sources/Info.plist \
-  Helper/Info.plist Helper/com.github.jmtecera.badgefold.helper.reapply.plist Tests/*.swift Tests/Terminal.py \
+for file in LICENSE NOTICES.txt Makefile Sources/*.swift Sources/Info.plist \
+  Tests/*.swift Tests/Terminal.py Tests/Package.sh \
   scripts/package-app.sh docs/assets/badgefold.png; do
     test -f "$file" && test ! -L "$file" || exit 1
     dest="$work/$name/$file"
