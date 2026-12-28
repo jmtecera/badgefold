@@ -1,6 +1,6 @@
 import AppKit
 
-// Offer exactly one folder (or, on upgrade, one old file). AppKit keeps only a weak
+// Offer the menu bar folder or, on upgrade, the Control Center file. AppKit keeps a weak
 // delegate reference, so the request owns the filter for the life of the sheet.
 @MainActor
 final class Consent: NSObject, NSOpenSavePanelDelegate {
@@ -17,7 +17,7 @@ final class Consent: NSObject, NSOpenSavePanelDelegate {
         panel.prompt = "Allow"
         panel.message = directory
             ? "Allow BadgeFold to change the badge in your menu bar. The Preferences folder is already selected."
-            : "One-time upgrade. Allow BadgeFold to undo its old changes in the selected settings file."
+            : "Allow BadgeFold to restore the small icon setting changed by an earlier version. The Control Center file is already selected."
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
         panel.canChooseDirectories = directory

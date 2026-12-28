@@ -104,8 +104,34 @@ struct Tests {
         }())
     }
 
+    static func smallIcon(_ parent: URL) throws {
+        let f = try Fixture(parent)
+        let path = "/private/example/Tool"
+        let clients = [["client": ["identityKey": "bundle:test.a", "displayName": "App A"]],
+                       ["client": ["identityKey": "bundle:test.b", "displayName": "App B"]],
+                       ["client": ["identityKey": "path:" + path]]]
+        let data = try pack(["version": 1, "clients": clients] as [String: Any])
+        let original = try pack(["DisplayInUseState": data, LegacyUndo.clients: [path, "test.a", "unknown"]] as [String: Any])
+        try original.write(to: f.oldApps)
+        f.engine.legacy.hasAccess = { _ in fatalError("Unexpected write access check") }
+        let saved = try f.set(true)
+        try check("hiding identifies the affected apps without exposing paths", saved.mutedApps == ["App A", "Tool"])
+        try check("status gives manual instructions without printing app names or paths",
+                  saved.report.contains("badgefold apps") && saved.report.contains("System & App Protection Override")
+                  && !saved.report.contains("App A") && !saved.report.contains(path))
+        try check("reading and hiding require no app file approval or changes",
+                  try f.engine.read() == saved && f.requests == [f.engine.folder] && Data(contentsOf: f.oldApps) == original)
+        try check("showing leaves Live Activity untouched", try f.set(false).mutedApps.isEmpty && Data(contentsOf: f.oldApps) == original)
+        try f.set(true)
+        try pack(["DisplayInUseState": data]).write(to: f.oldApps)
+        try check("turning Live Activity back on clears the warning without rewriting the switch",
+                  try f.engine.read() == BadgeStatus(hidden: true) && f.refreshes == 2)
+        try Data("unknown".utf8).write(to: f.oldApps)
+        try check("an unreadable app list cannot block a status check", f.engine.read() == BadgeStatus(hidden: true))
+    }
+
     static func upgrade(_ parent: URL) throws {
-        for number in 1...3 {
+        for number in 1...2 {
             let f = try Fixture(parent)
             try f.prepareUpgrade()
             let saved = try [f.journal, f.session, f.oldApps, f.oldMenu].map { try Data(contentsOf: $0) }
@@ -118,14 +144,41 @@ struct Tests {
         }
         let f = try Fixture(parent)
         try f.prepareUpgrade()
+        let originalApps = try Data(contentsOf: f.oldApps)
         let result = try f.set(true)
-        try check("migration ends with the new setting on", result == BadgeStatus(hidden: true))
-        try check("only the new folder and two old files were requested", f.requests == [f.engine.folder, f.oldApps, f.oldMenu])
-        try check("access precedes all writes and the single refresh", f.steps == [.menuAccess, .previousAccess, .previousAccess, .saving, .refreshing])
-        try check("old changes are undone but manual choices survive", try plist(f.oldApps)[LegacyUndo.clients] as? [String] == ["manual"]
+        try check("migration explains how to restore Live Activity manually", result.hidden == true && !result.migration
+                  && result.manualRestore && result.mutedApps.count == 5 && result.report.contains("System Settings"))
+        try check("only the new folder and Control Center were requested", f.requests == [f.engine.folder, f.oldMenu])
+        try check("access precedes all writes and the single refresh", f.steps == [.menuAccess, .previousAccess, .saving, .refreshing])
+        try check("the app file survives migration byte for byte", try Data(contentsOf: f.oldApps) == originalApps
                   && plist(f.oldMenu)["other"] as? Int == 12)
         try check("old approvals are untouched", try Data(contentsOf: f.session) == Data("saved grants".utf8))
-        try check("subsequent actions need no migration dialogs", f.set(false).hidden == false && f.requests.count == 3 && f.refreshes == 1)
+        try check("subsequent actions need no migration dialogs", f.set(false).hidden == false && f.requests.count == 2 && f.refreshes == 1)
+        let appsOnly = try Fixture(parent)
+        try appsOnly.prepareUpgrade()
+        try JSONSerialization.data(withJSONObject: ["added": ["test.1"], "removeEmptyList": false]).write(to: appsOnly.journal)
+        let appsBefore = try Data(contentsOf: appsOnly.oldApps)
+        appsOnly.engine.legacy.hasAccess = { _ in fatalError("App-only upgrades must not test write access") }
+        let restored = try appsOnly.set(false)
+        try check("Restore Badge identifies only the old app without requesting its file",
+                  try restored.manualRestore && restored.mutedApps == ["test.1"] && appsOnly.requests == [appsOnly.engine.folder]
+                  && Data(contentsOf: appsOnly.oldApps) == appsBefore)
+        try check("a recheck keeps the manual instructions without repeating migration",
+                  try appsOnly.engine.read() == restored && !appsOnly.engine.legacy.isPending())
+        var corrected = try plist(appsOnly.oldApps)
+        corrected[LegacyUndo.clients] = ["manual", "test.2"]
+        try pack(corrected).write(to: appsOnly.oldApps)
+        try check("only fixing the old mute clears the restore reminder",
+                  try appsOnly.engine.read() == BadgeStatus(hidden: false) && appsOnly.requests == [appsOnly.engine.folder])
+        let restricted = try Fixture(parent)
+        try restricted.prepareUpgrade()
+        guard chmod(restricted.oldApps.path, 0) == 0 else { throw Problem("Couldn't restrict the app list") }
+        defer { chmod(restricted.oldApps.path, 0o600) }
+        let manual = try restricted.set(true)
+        try check("a protected app list gets manual guidance without a file picker",
+                  manual.manualRestore && manual.mutedApps.isEmpty && manual.report.contains("System Settings")
+                  && restricted.requests == [restricted.engine.folder, restricted.oldMenu])
+        try check("protected lists keep their manual instructions on refresh", restricted.engine.read() == manual)
         let rollback = try Fixture(parent)
         try rollback.prepareUpgrade()
         rollback.engine.legacy.hasAccess = { _ in false }
@@ -193,6 +246,7 @@ struct Tests {
             try fm.createDirectory(at: root, withIntermediateDirectories: false)
             defer { try? fm.removeItem(at: root) }
             try ordinary(root)
+            try smallIcon(root)
             try upgrade(root)
             try guards(root)
             try commands()

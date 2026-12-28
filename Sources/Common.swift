@@ -1,6 +1,6 @@
 import Foundation
 
-let version = "0.8.0"
+let version = "0.8.1"
 
 struct Problem: LocalizedError, Equatable {
     let message: String
@@ -20,6 +20,11 @@ struct BadgeStatus: Equatable {
     var hidden: Bool? = nil
     var migration = false
     var note: String? = nil
+    // Recomputed on each read. Only show names when the user asks to see them.
+    var mutedApps: [String] = []
+    var manualRestore = false
+
+    static let activitySettings = "System Settings → Privacy & Security → System & App Protection Override"
 }
 
 enum ChangeStep: Equatable { case menuAccess, previousAccess, saving, refreshing }

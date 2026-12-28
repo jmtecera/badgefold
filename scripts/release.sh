@@ -86,7 +86,8 @@ class Badgefold < Formula
     <<~EOS
       Type badgefold to open the window. Turn on Hide App Control Badge.
 
-      Older settings are restored once, when you change the switch.
+      If a small white icon remains, leave BadgeFold on and turn on
+      Live Activity for the affected apps in System Settings.
       For the terminal menu, run badgefold --tui.
 
       Run badgefold show before brew uninstall badgefold.

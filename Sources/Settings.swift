@@ -13,15 +13,6 @@ struct LegacyUndo: Decodable {
     static let tracked = "trackedApplications"
     static let invalid = Problem("BadgeFold couldn’t recognize the old settings. Check for an update before trying again.")
 
-    // Restore only IDs the old version added. Keep the user's order and any newer entries.
-    func restoreClients(_ value: NSObject) throws -> NSObject? {
-        guard let ids = value as? [String] else { throw Self.invalid }
-        let owned = Set(added)
-        let rest = ids.filter { !owned.contains($0) }
-        guard rest.count != ids.count else { return value }
-        return rest.isEmpty && removeEmptyList ? nil : rest as NSArray
-    }
-
     // Control Center encodes alternating key/value pairs in a nested property list.
     // A missing entry or a currently enabled icon needs no repair. An icon that
     // was already disabled before BadgeFold was installed stays that way.
@@ -65,10 +56,9 @@ struct LegacyUndo: Decodable {
     }
 }
 
-// Read-only information for the apps command and the warning about manual
-// Live Activity choices. A new client list format must never prevent undo.
+// Read-only information for the apps command and the Live Activity instructions.
 struct LegacyActivity {
-    let apps: [String: String]
+    private let apps: [String: String]
     let hidden: Set<String>
 
     init(_ fields: [String: Any]) throws {
@@ -81,18 +71,30 @@ struct LegacyActivity {
                       let prefix = ["bundle:", "path:"].first(where: { identity.hasPrefix($0) }) else { throw LegacyUndo.invalid }
                 let id = String(identity.dropFirst(prefix.count))
                 guard !id.isEmpty, id.rangeOfCharacter(from: .controlCharacters) == nil else { throw LegacyUndo.invalid }
-                let name = client["displayName"] as? String ?? id
-                names[id] = name.components(separatedBy: .controlCharacters).joined(separator: " ")
+                let name = (client["displayName"] as? String ?? "")
+                    .components(separatedBy: .controlCharacters).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+                names[id] = name.isEmpty ? id : name
             }
         }
         apps = names
         hidden = Set(fields[LegacyUndo.clients] as? [String] ?? [])
     }
 
+    func mutedApps(limitedTo ids: [String]?) -> [String] {
+        let muted = ids.map { hidden.intersection($0) } ?? hidden
+        return muted.compactMap { id -> String? in
+            guard let name = apps[id] else { return nil }
+            // Path-based clients may have no display name. Keep full paths out of the window.
+            return name.hasPrefix("/") ? (name as NSString).lastPathComponent : name
+        }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
     var list: String {
         guard !apps.isEmpty else { return "macOS lists no apps right now." }
         return apps.sorted {
             $0.value == $1.value ? $0.key < $1.key : $0.value.localizedStandardCompare($1.value) == .orderedAscending
-        }.map { "\($0.value)  [\($0.key)]" }.joined(separator: "\n")
+        }.map { id, name in
+            "\(name)  [\(id)]" + (hidden.contains(id) ? "  (Live Activity off)" : "")
+        }.joined(separator: "\n")
     }
 }

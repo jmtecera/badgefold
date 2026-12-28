@@ -106,21 +106,22 @@ struct Engine {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bookmark.path)
     }
 
-    private func status(hidden: Bool, pending: Bool) -> BadgeStatus {
-        let manual = hidden && legacy.hasOtherMutes()
-        return BadgeStatus(hidden: hidden, migration: pending,
-                           note: manual ? "A small icon may remain. Turn Live Activity back on for apps you muted in System Settings." : nil)
+    private func status(hidden: Bool?, previous: [String]?, note: String? = nil) -> BadgeStatus {
+        let help = legacy.activityHelp(hidden: hidden == true, previous: previous)
+        return BadgeStatus(hidden: hidden, migration: previous != nil, note: note, mutedApps: help.apps, manualRestore: help.manual)
     }
 
     func read() throws -> BadgeStatus {
         try checkSupport()
-        let pending = try legacy.isPending()
-        guard let data = try savedData() else { return BadgeStatus(migration: pending) }
-        let lost = BadgeStatus(migration: pending, note: Self.lost)
-        guard let grant = reopen(data) else { return lost }
+        let previous = try legacy.pendingApps()
+        func current(_ hidden: Bool?, note: String? = nil) -> BadgeStatus {
+            status(hidden: hidden, previous: previous, note: note)
+        }
+        guard let data = try savedData() else { return current(nil) }
+        guard let grant = reopen(data) else { return current(nil, note: Self.lost) }
         return try withExtendedLifetime(grant) {
-            do { return status(hidden: try MenuBar(folder: folder).isHidden(), pending: pending) }
-            catch let error as Problem where error.code == 77 { return lost }
+            do { return current(try MenuBar(folder: folder).isHidden()) }
+            catch let error as Problem where error.code == 77 { return current(nil, note: Self.lost) }
         }
     }
 
@@ -173,7 +174,7 @@ struct Engine {
                     }
                     throw error
                 }
-                var result = status(hidden: try bar.isHidden(), pending: try legacy.isPending())
+                var result = status(hidden: try bar.isHidden(), previous: try legacy.pendingApps())
                 guard result.hidden == hide else { throw Problem("The setting changed again. Please retry.", code: 75) }
                 if (changed && hide) || migrating {
                     step(.refreshing)

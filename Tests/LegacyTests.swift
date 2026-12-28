@@ -81,26 +81,28 @@ private enum LegacyTests {
         tool.registered = { _ in false }
         var grants = Set<URL>()
         tool.hasAccess = { grants.contains($0) }
-        try check("the two old prompts concern only exact files", tool.targets() == [f.file, f.menu])
-        grants.insert(f.file)
-        try check("only the missing approval remains", tool.targets() == [f.menu])
+        try check("only Control Center can need upgrade access", tool.targets() == [f.menu])
+        let appsBefore = try Data(contentsOf: f.file)
         let original = try Data(contentsOf: f.journal)
-        try reject("a missing second file stops the entire upgrade") { try tool.restore() }
+        try reject("missing Control Center access stops the upgrade") { try tool.restore() }
         try check("no partial restore before all grants", try f.ids() == ["/b", "app.a", "new.app"] && Data(contentsOf: f.journal) == original)
         grants.insert(f.menu)
-        var changes = 0
-        tool.notify = { changes += 1 }
         try check("grants eliminate every remaining picker", tool.targets().isEmpty)
-        try check("the old app list is read-only, sorted and safe to display", tool.appList() == "A pp  [app.a]\nB  [/b]")
-        try check("manual mutes are recognized", tool.hasOtherMutes())
+        try check("the app list marks current mutes and sanitizes names",
+                  tool.appList() == "A pp  [app.a]  (Live Activity off)\nB  [/b]  (Live Activity off)")
+        try check("hiding shows all known mutes including old BadgeFold choices",
+                  tool.activityHelp(hidden: true, previous: ["app.a"]).apps == ["A pp", "B"])
+        try check("restoring points only to apps the old version muted",
+                  tool.activityHelp(hidden: false, previous: ["app.a"]).apps == ["A pp"])
         try tool.restore()
-        try check("only old BadgeFold entries are restored", try f.ids() == ["/b", "new.app"] && f.rows().isEqual(to: other))
-        try check("other keys survive both writes", try f.metadata(f.menu)["other"] as? Bool == true && f.metadata(f.file)["extra"] as? Int == 7)
+        try check("Control Center is restored without changing the app list",
+                  try Data(contentsOf: f.file) == appsBefore && f.rows().isEqual(to: other))
+        try check("other keys survive the icon change", try f.metadata(f.menu)["other"] as? Bool == true)
         try check("an unregistered helper and its approvals are left alone", try Data(contentsOf: f.session) == approval)
         let backups = try fm.contentsOfDirectory(at: f.support, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("restore-before-") }
         try check("the original journal is archived byte for byte", try backups.count == 1 && Data(contentsOf: backups[0]) == original)
         try tool.restore()
-        try check("migration runs only once", try !tool.isPending() && tool.targets().isEmpty && changes == 1)
+        try check("migration runs only once", try !tool.isPending() && tool.targets().isEmpty)
     }
 
     static func partial(_ root: URL) throws {
@@ -108,9 +110,9 @@ private enum LegacyTests {
             let f = try Fixture(root)
             try f.write(["app.a"], entries: [location, item])
             try f.record(icon: remove ? "missingKey" : "missingEntry", remove: remove)
-            try check("BadgeFold's own changes are not manual mutes", !f.tool.hasOtherMutes())
+            try check("earlier per-app changes need manual attention", f.tool.activityHelp(hidden: false, previous: ["app.a"]).manual)
             try f.tool.restore()
-            try check("the original empty or missing list is restored", try f.ids() == (remove ? nil : []))
+            try check("even writable Live Activity settings are untouched", try f.ids() == ["app.a"])
             let fields = try f.metadata(f.menu)
             try check("the original empty or missing menu key is restored", try remove ? fields[LegacyUndo.tracked] == nil : f.rows().count == 0)
         }
@@ -130,7 +132,7 @@ private enum LegacyTests {
         try disabled.record(icon: "disabled")
         var blue = disabled.tool
         blue.hasAccess = { _ in false }
-        try check("a pre-disabled icon needs no approval", try blue.targets() == [disabled.file])
+        try check("a pre-disabled icon needs no approval", try blue.targets().isEmpty)
         try disabled.tool.restore()
         try check("a pre-disabled icon stays disabled", try disabled.rows().isEqual(to: other + [location, item]))
         let stale = try Fixture(root)
@@ -154,7 +156,12 @@ private enum LegacyTests {
         let redirected = try Fixture(root)
         try redirected.record()
         try fm.createSymbolicLink(at: redirected.file, withDestinationURL: linked.journal)
-        try reject("a linked preference is never used") { _ = try redirected.tool.targets() }
+        try reject("a linked app list is never read") { _ = try redirected.tool.appList() }
+        try check("a linked app list never causes an access request", redirected.tool.targets().isEmpty)
+        let linkedMenu = try Fixture(root)
+        try linkedMenu.record()
+        try fm.createSymbolicLink(at: linkedMenu.menu, withDestinationURL: linked.journal)
+        try reject("a linked Control Center preference is rejected") { _ = try linkedMenu.tool.targets() }
         var extra = item
         extra["other"] = 4
         for entries: [Any] in [[location, extra], [location, item, location, item], [location], [location, ["isAllowed": 0]]] {
@@ -170,12 +177,12 @@ private enum LegacyTests {
         try f.record()
         var tool = f.tool
         tool.hasAccess = { file in
-            // Simulate an independent change to the second file after both reads.
+            // Simulate an independent change after preflight.
             if file == f.menu { try! pack(["different": 1]).write(to: f.menu, options: .atomic) }
             return true
         }
         try reject("a concurrent edit cannot be overwritten") { try tool.restore() }
-        try check("failure of the second write rolls the first back", try f.tool.isPending() && f.ids() == ["app.a"] && f.metadata(f.menu)["different"] as? Int == 1)
+        try check("a conflict preserves the journal, app list and concurrent edit", try f.tool.isPending() && f.ids() == ["app.a"] && f.metadata(f.menu)["different"] as? Int == 1)
     }
 
     static func main() throws {

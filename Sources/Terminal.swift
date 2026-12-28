@@ -62,7 +62,7 @@ enum Terminal {
                         let text: String
                         switch step {
                         case .menuAccess: text = "Click Allow for the selected menu bar settings folder."
-                        case .previousAccess: text = "Click Allow to undo the previous BadgeFold setting."
+                        case .previousAccess: text = "Click Allow to undo the previous Control Center setting."
                         case .saving: text = "Saving…"
                         case .refreshing: text = "Refreshing the menu bar…"
                         }

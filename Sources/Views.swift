@@ -58,6 +58,8 @@ struct RootView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let action = model.action {
                     Button(action) { model.recover() }.fixedSize()
+                } else if let help = model.activityHelp {
+                    LiveActivityHelp(title: help, apps: model.status.mutedApps)
                 }
             }
         }
@@ -65,8 +67,46 @@ struct RootView: View {
 
     private var symbol: String {
         if model.issue != nil { return "exclamationmark.triangle.fill" }
-        if model.status.note != nil || model.status.migration { return "info.circle" }
+        if model.status.note != nil || model.status.migration || model.activityHelp != nil { return "info.circle" }
         return model.isOn ? "checkmark.circle.fill" : model.status.hidden == nil ? "lock.open" : "arrow.clockwise"
+    }
+}
+
+private struct LiveActivityHelp: View {
+    let title: String
+    let apps: [String]
+    @State private var showingApps = false
+
+    var body: some View {
+        Button(title) { showingApps = true }
+            .fixedSize()
+            .popover(isPresented: $showingApps) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if apps.isEmpty {
+                        Text("Turn Live Activity back on").font(.headline)
+                        Text("Check the apps an earlier version of BadgeFold muted.")
+                    } else {
+                        Text("Apps with Live Activity off").font(.headline)
+                        ViewThatFits(in: .vertical) {
+                            names.fixedSize(horizontal: false, vertical: true)
+                            ScrollView { names }
+                        }
+                        .frame(maxHeight: 160)
+                    }
+                    Divider()
+                    Text(verbatim: BadgeStatus.activitySettings).fontWeight(.medium)
+                    Text("Click ⓘ beside each affected app and turn on **Live Activity**. Leave the app permissions unchanged.")
+                }
+                .frame(width: 280, alignment: .leading)
+                .padding(16)
+            }
+    }
+
+    private var names: some View {
+        Text(verbatim: apps.joined(separator: "\n"))
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

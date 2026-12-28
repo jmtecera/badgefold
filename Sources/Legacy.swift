@@ -6,9 +6,12 @@ import Foundation
 // The caller holds the same support-directory lock as older BadgeFold releases.
 struct Legacy {
     private let directory: URL
-    private let activity: Field
+    private let activity: URL
     private let menu: Field
     private var journal: URL { directory.appendingPathComponent("restore.json") }
+    // Only migrations that leave Live Activity to the user produce this backup.
+    // Older 0.8.0 backups refer to mutes that BadgeFold already removed.
+    private var manualBackup: URL { directory.appendingPathComponent("restore-before-0.8-manual.json") }
 
     var hasAccess: (URL) -> Bool = { url in
         // access(W_OK) can succeed even if a privacy restriction blocks an actual open.
@@ -18,25 +21,16 @@ struct Legacy {
         return true
     }
     var registered: (String) throws -> Bool
-    var notify: () -> Void
 
     init(library: URL) {
         let library = library.resolvingSymlinksInPath()
         directory = library.appendingPathComponent("Application Support/BadgeFold")
-        let blue = library.appendingPathComponent("Preferences/com.apple.universalaccess.plist")
+        activity = library.appendingPathComponent("Preferences/com.apple.universalaccess.plist")
         let icon = library.appendingPathComponent("Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist")
         let current = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
         let live = library.standardizedFileURL.path == current.standardizedFileURL.path
-        activity = Field(url: blue, key: LegacyUndo.clients, domain: live ? "com.apple.universalaccess" : nil)
         menu = Field(url: icon, key: LegacyUndo.tracked, domain: live ? icon.deletingPathExtension().path : nil)
         registered = live ? Self.isRegistered : { _ in false }
-        notify = {
-            if live {
-                let name = "com.apple.accessibility.api-usage.live-activity-hidden-clients.changed"
-                CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                                     CFNotificationName(rawValue: name as CFString), nil, nil, true)
-            }
-        }
     }
 
     #if TESTING
@@ -45,79 +39,73 @@ struct Legacy {
     init(fixture library: URL) {
         let library = library.resolvingSymlinksInPath()
         directory = library.appendingPathComponent("Application Support/BadgeFold")
-        func field(_ name: String, key: String) -> Field {
-            let url = library.appendingPathComponent(name)
-            return Field(url: url, key: key, domain: url.deletingPathExtension().path)
-        }
-        activity = field("old-apps.plist", key: LegacyUndo.clients)
-        menu = field("old-menu.plist", key: LegacyUndo.tracked)
+        activity = library.appendingPathComponent("old-apps.plist")
+        let icon = library.appendingPathComponent("old-menu.plist")
+        menu = Field(url: icon, key: LegacyUndo.tracked, domain: icon.deletingPathExtension().path)
         registered = { _ in false }
-        notify = {}
     }
     #endif
 
-    func appList() throws -> String { try LegacyActivity(activity.read()).list }
-
-    func hasOtherMutes() -> Bool {
-        guard access(activity.url.path, R_OK) == 0, let state = try? LegacyActivity(activity.read()) else { return false }
-        let owned = (try? record()?.undo.added) ?? []
-        return !state.hidden.subtracting(owned).isDisjoint(with: state.apps.keys)
+    // The Live Activity file has no preference writer, bookmark or permission
+    // request. Even on upgrade, only the user changes these settings.
+    private func activityState() throws -> LegacyActivity {
+        do { return try LegacyActivity(Self.readFields(activity)) }
+        catch let error as Problem where error == Self.denied {
+            throw Problem("Check Live Activity in " + BadgeStatus.activitySettings + ".", code: 77)
+        }
     }
 
-    // A status check inspects only BadgeFold's record. No file picker or login service.
-    func isPending() throws -> Bool { try record() != nil }
+    func appList() throws -> String { try activityState().list }
+
+    func activityHelp(hidden: Bool, previous pending: [String]?) -> (apps: [String], manual: Bool) {
+        let previous = pending ?? (try? record(manualBackup)?.undo.added) ?? []
+        guard hidden || !previous.isEmpty else { return ([], false) }
+        guard access(activity.path, R_OK) == 0, let state = try? activityState() else {
+            return ([], !previous.isEmpty)
+        }
+        return (state.mutedApps(limitedTo: hidden ? nil : previous), !state.hidden.isDisjoint(with: previous))
+    }
+
+    // Nil means no upgrade. An icon-only upgrade still has a record with zero IDs.
+    func pendingApps() throws -> [String]? { try record()?.undo.added }
+    func isPending() throws -> Bool { try pendingApps() != nil }
 
     func targets() throws -> [URL] {
         try checkWorkers()
-        guard let undo = try record()?.undo else { return [] }
-        return try fields(undo).compactMap { field in
-            do {
-                guard try Self.exists(field.url) else { return nil }
-                if hasAccess(field.url) { return nil }
-                // Read-only access can suffice to see that the user already restored this part.
-                if access(field.url.path, R_OK) == 0, try field.change(undo) == nil { return nil }
-            } catch let issue as Problem where issue == Self.denied {
-                // Even looking up a protected file may require the grant.
-            }
-            return field.url
+        guard let undo = try record()?.undo, let icon = undo.icon, icon != .disabled else { return [] }
+        do {
+            guard try Self.exists(menu.url), !hasAccess(menu.url) else { return [] }
+            if access(menu.url.path, R_OK) == 0, try menu.change(undo) == nil { return [] }
+        } catch let issue as Problem where issue == Self.denied {
+            // Even looking up the Control Center file may require the grant.
         }
+        return [menu.url]
     }
 
     func restore() throws {
         try checkWorkers()
         guard let (undo, bytes) = try record() else { return }
-        // Read and validate both formats before attempting the first write.
-        let changes = try fields(undo).compactMap { try $0.change(undo) }
-        guard changes.allSatisfy({ hasAccess($0.field.url) }) else { throw Self.denied }
-        var completed = [Change]()
+        let change = try undo.icon != nil && undo.icon != .disabled ? menu.change(undo) : nil
+        if let change {
+            guard hasAccess(menu.url) else { throw Self.denied }
+            try menu.write(from: change.before, to: change.after)
+        }
         do {
-            for change in changes {
-                try change.field.write(from: change.before, to: change.after)
-                completed.append(change)
-            }
             guard try record()?.bytes == bytes else { throw Self.changed }
-            // Moving the record preserves the old backup without prompting on every launch.
-            // The old helper's approvals and app bundle are never changed or executed here.
-            let backup = directory.appendingPathComponent("restore-before-0.8-\(UUID()).json")
-            try FileManager.default.moveItem(at: journal, to: backup)
+            // A second upgrade must never overwrite the first backup.
+            let archive = directory.appendingPathComponent("restore-before-0.8-\(UUID()).json")
+            if try Self.exists(manualBackup) {
+                try FileManager.default.moveItem(at: manualBackup, to: archive)
+            }
+            try FileManager.default.moveItem(at: journal, to: manualBackup)
         } catch {
-            // Don't overwrite a concurrent edit. An interrupted migration still
-            // has the original restore.json, and re-running skips completed work.
-            for change in completed.reversed() { try? change.field.write(from: change.after, to: change.before) }
+            if let change { try? menu.write(from: change.after, to: change.before) }
             throw error
         }
-        if completed.contains(where: { $0.field.key == LegacyUndo.clients }) { notify() }
     }
 
-    private func fields(_ undo: LegacyUndo) -> [Field] {
-        var result = [Field]()
-        if !undo.added.isEmpty { result.append(activity) }
-        if let original = undo.icon, original != .disabled { result.append(menu) }
-        return result
-    }
-
-    private func record() throws -> (undo: LegacyUndo, bytes: Data)? {
-        guard let bytes = try Self.readData(journal) else { return nil }
+    private func record(_ url: URL? = nil) throws -> (undo: LegacyUndo, bytes: Data)? {
+        guard let bytes = try Self.readData(url ?? journal) else { return nil }
         guard let undo = try? JSONDecoder().decode(LegacyUndo.self, from: bytes),
               undo.added.allSatisfy({ !$0.isEmpty && $0.rangeOfCharacter(from: .controlCharacters) == nil }) else {
             throw Problem("BadgeFold couldn’t read its old undo record. Keep restore.json for recovery.")
@@ -150,7 +138,7 @@ struct Legacy {
         }
     }
 
-    private static let denied = Problem("Allow BadgeFold to restore the old settings, then try again.", code: 77)
+    private static let denied = Problem("Allow BadgeFold to restore the Control Center setting, then try again.", code: 77)
     private static let changed = Problem("The old settings changed in another app. Try again.", code: 75)
 
     private static func exists(_ url: URL) throws -> Bool {
@@ -181,8 +169,13 @@ struct Legacy {
         return try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
     }
 
+    private static func readFields(_ url: URL) throws -> [String: Any] {
+        guard let data = try readData(url) else { return [:] }
+        guard let fields = try? LegacyUndo.unpack(data) as? [String: Any] else { throw LegacyUndo.invalid }
+        return fields
+    }
+
     private struct Change {
-        let field: Field
         let before: NSObject
         let after: NSObject?
     }
@@ -192,17 +185,11 @@ struct Legacy {
         let key: String
         let domain: String?
 
-        func read() throws -> [String: Any] {
-            guard let data = try Legacy.readData(url) else { return [:] }
-            guard let fields = try? LegacyUndo.unpack(data) as? [String: Any] else { throw LegacyUndo.invalid }
-            return fields
-        }
-
         func change(_ undo: LegacyUndo) throws -> Change? {
-            guard let before = try read()[key] as? NSObject else { return nil }
-            let after = try key == LegacyUndo.clients ? undo.restoreClients(before) : undo.restoreIcon(before)
+            guard let before = try Legacy.readFields(url)[key] as? NSObject else { return nil }
+            let after = try undo.restoreIcon(before)
             guard before != after else { return nil }
-            return Change(field: self, before: before, after: after)
+            return Change(before: before, after: after)
         }
 
         // Only touch the single key if the preferences service and persisted value both
@@ -213,11 +200,11 @@ struct Legacy {
             let id = domain as CFString, field = key as CFString
             guard CFPreferencesSynchronize(id, user, host),
                   CFPreferencesCopyValue(field, id, user, host) as? NSObject == old,
-                  try read()[key] as? NSObject == old else { throw Legacy.changed }
+                  try Legacy.readFields(url)[key] as? NSObject == old else { throw Legacy.changed }
             CFPreferencesSetValue(field, new, id, user, host)
             CFPreferencesSynchronize(id, user, host)
             let deadline = ProcessInfo.processInfo.systemUptime + 15
-            while try read()[key] as? NSObject != new {
+            while try Legacy.readFields(url)[key] as? NSObject != new {
                 guard ProcessInfo.processInfo.systemUptime < deadline else {
                     throw Problem("macOS didn’t save the old settings. Try again.")
                 }

@@ -18,7 +18,7 @@ A plain `.build/badgefold` at a local shell prompt opens the same window. Try `.
 - One native switch controls the menu bar setting. The main app quits on window close. No login item or background service is packaged or registered.
 - `Engine` coordinates one directory bookmark and serializes user changes. A read or preview must never present a permission request. Get all approvals before editing settings.
 - `MenuBar` checks the preference service and the saved file. Preserve unrelated entries. Refuse unfamiliar data or a concurrent change.
-- `Legacy` uses the earlier undo record only during migration. Don’t execute an old helper or infer which choices to reverse from current settings alone.
+- `Legacy` uses the earlier undo record to restore the Control Center icon during migration. Keep the Live Activity app list read-only, even for upgrades. Never request access to it or execute an old helper.
 - `Refresh` verifies the current account and system executable paths before a menu bar refresh. Do not invoke a live refresh in automated tests.
 - The desktop preview uses a downsampled local system wallpaper with a fallback, system symbols, a clock and battery state. Keep it independent of screen capture, personal wallpaper and screen-reading permissions.
 

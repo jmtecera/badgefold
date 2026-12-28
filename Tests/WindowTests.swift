@@ -80,15 +80,16 @@ struct WindowTest {
         try check("the first switch is off and explains the approval", !model.isOn && model.message.contains("Allow") && model.action == nil)
         try checkLayout(model, .large)
         let gate = DispatchSemaphore(value: 0)
+        let steps = [ChangeStep.menuAccess, .previousAccess, .saving, .refreshing]
         example.change = { _, report in
-            for step in [ChangeStep.menuAccess, .previousAccess, .saving, .refreshing] {
+            for step in steps {
                 report(step)
                 guard gate.wait(timeout: .now() + 6) == .success else { throw Problem("Test did not answer the sheet") }
             }
             return BadgeStatus(hidden: true)
         }
         try pressReturn()
-        for step in [ChangeStep.menuAccess, .previousAccess, .saving, .refreshing] {
+        for step in steps {
             try wait("the \(step) step") { model.work == .changing(true, step) }
             try check("\(step) waits for a verified setting", !model.isOn && model.isBusy && !controller.validateMenuItem(restore))
             if step == .menuAccess {
@@ -121,6 +122,12 @@ struct WindowTest {
         example.status = BadgeStatus(hidden: true, migration: true)
         try activate()
         try check("a pending upgrade can be finished or undone", model.isOn && model.canRestore && model.action == "Finish Update")
+        example.status.manualRestore = true
+        example.status.mutedApps = ["First"]
+        try activate()
+        try check("the manual reminder leaves Finish Update first",
+                  model.message.contains("Live Activity") && model.action == "Finish Update" && model.activityHelp == nil)
+        try checkLayout(model, .large)
         model.recover()
         try idle()
         try check("finishing the upgrade does not reverse the switch", model.isOn && example.targets.last == true && !model.status.migration)
@@ -128,9 +135,22 @@ struct WindowTest {
         try activate()
         try check("an older installation starts with a single switch", !model.isOn && model.action == nil && model.message.contains("extra approvals"))
         try checkLayout(model, .large)
+        example.status.manualRestore = true
+        try activate()
+        try check("an upgrade with old mutes explains the manual step",
+                  !model.isOn && model.message.contains("System Settings") && model.action == nil && model.activityHelp == nil)
+        example.change = { hidden, _ in BadgeStatus(hidden: hidden, manualRestore: true) }
         try check("the menu can still restore the old setup", controller.validateMenuItem(restore) && app.sendAction(restoreAction, to: controller, from: restore))
         try idle()
         try check("restoring a legacy installation requests the off state", example.targets.last == false && !model.status.migration)
+        try check("after restoring, old mutes without readable names offer manual help",
+                  !model.isOn && !model.canRestore && model.action == nil && model.message.contains("Live Activity") && model.activityHelp == "How to Fix")
+        try checkLayout(model, .large)
+        example.status.mutedApps = ["First", "Second"]
+        try activate()
+        try check("after restoring, known apps have instructions for restoring Live Activity",
+                  model.activityHelp == "Show Apps" && model.message.contains("restore") && model.message.contains("2 apps") && !model.message.contains("hide"))
+        try checkLayout(model, .large)
         example.status = BadgeStatus(note: "Access to the menu bar folder has changed.")
         try activate()
         try check("lost access is explained without losing undo", model.action == "Restore" && model.message.contains("Access"))
@@ -144,10 +164,40 @@ struct WindowTest {
         example.status.note = nil
         try activate()
         try check("returning to the app preserves a menu bar refresh warning", model.message.contains("Log out"))
+        example.status = BadgeStatus(hidden: true, note: "Log out and back in to finish.", manualRestore: true)
+        model.refresh()
+        try idle()
+        try check("a failed menu bar refresh still offers manual recovery",
+                  model.activityHelp == "How to Fix" && model.message.contains("Log out"))
         example.status = BadgeStatus(hidden: false)
         try activate()
         try check("changes from Terminal replace an earlier notice", !model.isOn && !model.message.contains("Log out"))
+        example.change = { hidden, _ in BadgeStatus(hidden: hidden, mutedApps: ["First", "Second"]) }
+        model.change(true)
+        try idle()
+        let changes = example.targets
+        try check("a small icon warning offers the affected apps without naming them in the message",
+                  model.activityHelp == "Show Apps" && model.message.contains("2 apps") && !model.message.contains("First") && model.action == nil)
+        try checkLayout(model, .large)
+        try checkLayout(model, .accessibility5)
+        example.status.mutedApps = []
+        try activate()
+        try check("returning from Settings clears a resolved warning from a change",
+                  model.isOn && model.activityHelp == nil && model.message.contains("saved") && example.targets == changes)
+        example.status.mutedApps = ["Second"]
+        try activate()
+        try check("turning Live Activity off for one app brings back the warning",
+                  model.activityHelp == "Show Apps" && model.message.contains("1 app."))
+        example.status.manualRestore = true
+        try activate()
+        try check("known apps take priority over generic manual instructions", model.activityHelp == "Show Apps" && model.action == nil)
+        example.status.mutedApps = []
+        try activate()
+        model.recover()
+        try check("manual guidance cannot trigger a change", model.activityHelp == "How to Fix" && !model.isBusy && example.targets == changes)
         example.status = BadgeStatus(hidden: true)
+        try activate()
+        try check("a clean read restores the saved message", model.message.contains("saved"))
         example.readError = Problem("Couldn’t read the menu bar setting.")
         try activate()
         try check("a read failure cannot leave a stale success message", model.status.hidden == nil && model.action == "Try Again")

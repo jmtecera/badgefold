@@ -1,8 +1,7 @@
 import Combine
 import Foundation
 
-// Closing BadgeFold leaves only a saved preference. The window reads it again when
-// it becomes active, so a change from Terminal shows up without a timer or a helper.
+// Reread settings on activation so changes made elsewhere appear without a timer.
 @MainActor
 final class WindowModel: ObservableObject {
     enum Work: Equatable {
@@ -26,11 +25,17 @@ final class WindowModel: ObservableObject {
     var isOn: Bool { status.hidden == true }
     var canRestore: Bool { !isBusy && (status.hidden != false || status.migration) }
 
+    var activityHelp: String? {
+        guard !isBusy, issue == nil, status.hidden != nil, !status.migration else { return nil }
+        if !status.mutedApps.isEmpty { return "Show Apps" }
+        return status.manualRestore ? "How to Fix" : nil
+    }
+
     var message: String {
         switch work {
         case .reading: return "Checking the menu bar setting…"
         case .changing(_, .menuAccess): return "Click Allow for the selected menu bar settings folder."
-        case .changing(_, .previousAccess): return "Click Allow to undo the old BadgeFold changes."
+        case .changing(_, .previousAccess): return "Click Allow to restore the old Control Center setting."
         case .changing(_, .saving): return "Saving the menu bar setting…"
         case .changing(_, .refreshing): return "Refreshing the menu bar…"
         case .changing(let hidden, nil): return hidden ? "Preparing to hide the badge…" : "Restoring the badge…"
@@ -39,9 +44,19 @@ final class WindowModel: ObservableObject {
         if let issue { return issue }
         if let note = status.note { return note }
         if status.migration {
+            if status.manualRestore {
+                return isOn ? "After updating, turn Live Activity back on in System Settings."
+                    : "Turn this on to update, then turn Live Activity back on in System Settings."
+            }
             return isOn ? "Finish the update to undo the old settings. The menu bar will briefly refresh."
                 : "Turn this on to replace your old setup. macOS may ask for extra approvals."
         }
+        if !status.mutedApps.isEmpty {
+            let count = status.mutedApps.count == 1 ? "1 app" : "\(status.mutedApps.count) apps"
+            if !isOn { return "To restore your settings, turn Live Activity back on for \(count)." }
+            return "To hide the small icon, turn on Live Activity for \(count)."
+        }
+        if status.manualRestore { return "Turn Live Activity back on for apps an older version of BadgeFold muted." }
         if isOn { return "Setting saved. You can close BadgeFold." }
         if status.hidden == nil { return "Click Allow for the selected folder when asked. The menu bar will briefly refresh." }
         return "The badge is set to show. Turning this on briefly refreshes the menu bar."
@@ -73,11 +88,12 @@ final class WindowModel: ObservableObject {
             DispatchQueue.main.async {
                 // Returning from another app shouldn't dismiss a retry or a notice about
                 // a failed menu bar refresh. A changed setting always takes precedence.
-                if onActivation, case .success(let current) = result,
-                   current.hidden == self.status.hidden, current.migration == self.status.migration,
-                   (self.failedTarget != nil && current == self.status || self.changeNotice && current.note == nil) {
-                    self.work = nil
-                    return
+                if onActivation, case .success(var current) = result, self.failedTarget != nil || self.changeNotice {
+                    if self.changeNotice && current.note == nil { current.note = self.status.note }
+                    if current == self.status {
+                        self.work = nil
+                        return
+                    }
                 }
                 self.finish(result, target: nil)
             }

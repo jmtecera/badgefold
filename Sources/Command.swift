@@ -9,7 +9,7 @@ BadgeFold \(version)
   badgefold hide        Hide the app control badge
   badgefold show        Restore the badge
   badgefold status      Check the saved menu bar setting
-  badgefold apps        List apps macOS reports
+  badgefold apps        List apps and mark those with Live Activity off
   badgefold --tui       Open the terminal menu
 
 Your apps keep their permissions. You lose the warning when an app controls your Mac.
@@ -27,8 +27,13 @@ extension BadgeStatus {
         case false: lines.append("Hide App Control Badge is off.")
         case nil: lines.append("The menu bar setting hasn’t been checked. Open BadgeFold to allow access.")
         }
-        if migration { lines.append("The next change will also undo settings from an earlier BadgeFold.") }
+        if migration { lines.append("The next change will finish the upgrade from an earlier BadgeFold.") }
         if let note { lines.append(note) }
+        if manualRestore { lines.append("Turn Live Activity back on for apps muted by an earlier BadgeFold.") }
+        if !mutedApps.isEmpty { lines.append("Run badgefold apps to see which apps have Live Activity off.") }
+        if manualRestore || !mutedApps.isEmpty {
+            lines.append("In \(Self.activitySettings), click ⓘ beside each affected app and turn on Live Activity.")
+        }
         return lines.joined(separator: "\n")
     }
 }
@@ -72,7 +77,8 @@ struct Command {
                 if state.hidden == hide && !state.migration { return "The setting already matches. Nothing would change." }
                 var text = hide ? "Would hide the badge and refresh the menu bar." : "Would restore the badge."
                 if state.hidden == nil { text += " macOS would ask for the menu bar settings folder." }
-                if state.migration { text += " Earlier BadgeFold changes would be restored. Additional approvals may be needed." }
+                if state.migration { text += " Earlier BadgeFold icon settings would be restored. Additional approvals may be needed." }
+                if state.manualRestore { text += " You’ll need to turn Live Activity back on yourself in System Settings." }
                 return text
             }
             return try tool.setHidden(hide, prompt) { _ in }.report

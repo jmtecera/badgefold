@@ -23,7 +23,7 @@ struct PickerTest {
         let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: root) }
-        let file = root.appendingPathComponent("old-apps.plist")
+        let file = root.appendingPathComponent("old-menu.plist")
         var engine = Engine(fixture: root, request: { target, directory in
             precondition(!Thread.isMainThread && target.deletingLastPathComponent().path == root.path)
             // To reach the second sheet on upgrade, simulate access to our own
@@ -52,8 +52,11 @@ struct PickerTest {
                   !app.isActive && window.isVisible && window.alphaValue == 0 && window.contentView?.fittingSize == window.frame.size)
 
         let journal = engine.support.appendingPathComponent("restore.json")
-        let oldRecord = try JSONSerialization.data(withJSONObject: ["added": ["example"], "removeEmptyList": true])
-        let oldFile = try PropertyListSerialization.data(fromPropertyList: [LegacyUndo.clients: ["example"]], format: .binary, options: 0)
+        let oldRecord = try JSONSerialization.data(withJSONObject: ["added": [], "removeEmptyList": false, "icon": "missingKey"])
+        let location = ["bundle": ["_0": "com.apple.accessibility.AXVisualSupportAgent"]]
+        let item: [String: Any] = ["location": location, "menuItemLocations": [location], "isAllowed": false]
+        let entries = try PropertyListSerialization.data(fromPropertyList: [location, item] as [Any], format: .binary, options: 0)
+        let oldFile = try PropertyListSerialization.data(fromPropertyList: [LegacyUndo.tracked: entries], format: .binary, options: 0)
         for target in [engine.folder, file] {
             let directory = target == engine.folder
             if !directory {
@@ -83,6 +86,10 @@ struct PickerTest {
                 throw Problem("Missing sheet or delegate")
             }
             try check("the transparent sheet belongs to the inactive window", !app.isActive && panel.sheetParent === window && panel.alphaValue == 0)
+            if !directory {
+                try check("the upgrade prompt explains the Control Center icon setting",
+                          panel.message.contains("Control Center") && panel.message.contains("small icon"))
+            }
             try check("exact \(directory ? "folder" : "file") only",
                       panel.canChooseDirectories == directory && panel.canChooseFiles != directory &&
                       !panel.canCreateDirectories && !panel.allowsMultipleSelection &&
