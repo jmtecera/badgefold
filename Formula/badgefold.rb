@@ -14,13 +14,13 @@ end
 class Badgefold < Formula
   desc "Manage the macOS menu bar app control indicator"
   homepage "https://github.com/jmtecera/badgefold"
-  url "https://github.com/jmtecera/badgefold/releases/download/v0.8.0/badgefold-0.8.0.zip"
-  sha256 "7cf5b721445efd3cfd95ffd5547b40e474be6eaf3d6a00a9ac4e07a33143f0ba"
+  url "https://github.com/jmtecera/badgefold/releases/download/v0.8.1/badgefold-0.8.1.zip"
+  sha256 "db55bfd2874b031a9f6f9bd4292e8a9ed12a03e3e15e655e56ff9b976bea7489"
   license "MIT"
 
   bottle do
-    root_url "https://github.com/jmtecera/badgefold/releases/download/v0.8.0"
-    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "91e791605a758ea4895e3dd62d9be5a7ee664519e28b49a356883cc0e0ed3965"
+    root_url "https://github.com/jmtecera/badgefold/releases/download/v0.8.1"
+    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "f360779872d3ccf487f21abd8513652b654850f3282c9c1716e506fffe55753b"
   end
 
   depends_on arch: :arm64
@@ -37,7 +37,8 @@ class Badgefold < Formula
     <<~EOS
       Type badgefold to open the window. Turn on Hide App Control Badge.
 
-      Older settings are restored once, when you change the switch.
+      If a small white icon remains, leave BadgeFold on and turn on
+      Live Activity for the affected apps in System Settings.
       For the terminal menu, run badgefold --tui.
 
       Run badgefold show before brew uninstall badgefold.
