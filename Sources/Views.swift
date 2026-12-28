@@ -75,12 +75,13 @@ struct RootView: View {
 private struct LiveActivityHelp: View {
     let title: String
     let apps: [String]
-    @State private var showingApps = false
+    // Homebrew's build sandbox can't run the SwiftUI @State macro plugin.
+    private var showingApps = State(initialValue: false)
 
     var body: some View {
-        Button(title) { showingApps = true }
+        Button(title) { showingApps.wrappedValue = true }
             .fixedSize()
-            .popover(isPresented: $showingApps) {
+            .popover(isPresented: showingApps.projectedValue) {
                 VStack(alignment: .leading, spacing: 10) {
                     if apps.isEmpty {
                         Text("Turn Live Activity back on").font(.headline)
